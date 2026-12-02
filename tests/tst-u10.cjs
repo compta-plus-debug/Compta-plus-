@@ -15,7 +15,8 @@ const toAdmin=async p=>{await p.getByText('Administration',{exact:true}).first()
  for(const id of ['ecoles','import_export','industrie'])await p.locator('[data-testid="secteur-'+id+'"]').check();
  ok('3 choisis : le 4e secteur est bloqué',await p.locator('[data-testid="secteur-sante"]').isDisabled());
  ok('compteur 3 sur 3',/3 sur 3/.test(await p.locator('[data-testid="secteurs-compte"]').innerText()));
- await p.locator('[data-testid="secteurs-confirmer"]').click();await p.waitForTimeout(1000);
+ await p.locator('[data-testid="secteurs-confirmer"]').click();await p.waitForTimeout(500);
+ await p.locator('[data-testid="secteurs-confirmer-oui"]').click();await p.waitForTimeout(1000);
  const co=(await rows(p,'companies'))[0];
  ok('choix enregistré et verrouillé',JSON.stringify(co.sectors)==='["ecoles","import_export","industrie"]'&&co.sectors_locked===true,co);
  ok('écran fermé après le choix',(await p.locator('[data-testid="secteurs-modal"]').count())===0);

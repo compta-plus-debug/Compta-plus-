@@ -82,6 +82,13 @@ const client = {
       return { data: { ok: true }, error: null };
     }
     if (name === "next_invoice_number") return { data: ++S.invCounter, error: null };
+    // Numérotation idempotente (v379) : même clé = même numéro, clé nouvelle = numéro suivant.
+    if (name === "next_invoice_number_idem") {
+      S.idemKeys = S.idemKeys || {};
+      const k = args.request_key;
+      if (!(k in S.idemKeys)) S.idemKeys[k] = ++S.invCounter;
+      return { data: S.idemKeys[k], error: null };
+    }
     if (name === "commit_sale_stock") return { data: applyStock(args), error: null };
     return { data: null, error: null };
   },
