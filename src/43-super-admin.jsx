@@ -928,6 +928,52 @@ function SuperAdminModule({ showToast }) {
             <p className="text-xs mb-4" style={{ color: "#8A8370" }}>
               Erreurs JavaScript non gérées survenues chez les utilisateurs, journalisées automatiquement — utile pour repérer un problème sans attendre qu'on vous le signale.
             </p>
+            {errorLogs && (() => {
+              const h24 = Date.now() - 86400000;
+              const recents = errorLogs.filter((e) => e.created_at && new Date(e.created_at).getTime() >= h24);
+              const compte = (cat) => recents.filter((e) => (e.categorie ?? null) === cat).length;
+              const dernier = (cat) => { const l = errorLogs.find((e) => (e.categorie ?? null) === cat); return l ? new Date(l.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : null; };
+              const versions = new Set(recents.map((e) => e.app_version).filter(Boolean));
+              const regles = [
+                { id: "blocage", titre: "Synchronisation bloquée", cat: "synchro-blocage", conf: "Une synchronisation a dépassé 90 s : le verrou a été libéré automatiquement." },
+                { id: "vente", titre: "Ventes hors ligne non synchronisées", cat: "synchro-vente", conf: "Une vente hors ligne n'a pas pu être envoyée au serveur. L'étape et le code d'erreur sont indiqués." },
+                { id: "sauvegarde", titre: "Enregistrements en échec", cat: "sauvegarde", conf: "Une catégorie de données n'a pas été enregistrée sur le serveur." },
+                { id: "secteurs", titre: "Choix des secteurs", cat: "secteurs", conf: "L'enregistrement des secteurs d'activité a été refusé par le serveur." },
+                { id: "js", titre: "Erreurs JavaScript", cat: null, conf: "Erreurs du navigateur capturées automatiquement." },
+              ];
+              return (
+                <div className="mb-5" data-testid="diag-panel" style={{ minWidth: 0 }}>
+                  <div className="text-sm font-semibold mb-2" style={{ color: "#152238" }}>Diagnostic de conformité (24 dernières heures)</div>
+                  <div className="space-y-2">
+                    {regles.map((r) => {
+                      const n = compte(r.cat);
+                      const dn = dernier(r.cat);
+                      return (
+                        <details key={r.id} className="rounded" style={{ border: "1px solid #F3EFE3", minWidth: 0 }} open={n > 0}>
+                          <summary className="cursor-pointer px-3 py-2 text-xs flex flex-wrap gap-x-3 gap-y-1" style={{ color: "#152238", overflowWrap: "anywhere" }}>
+                            <span className="font-medium">{n === 0 ? "✔" : "✖"} {r.titre}</span>
+                            <span style={{ color: n === 0 ? "#5C7F57" : "#B3402F" }}>{n} occurrence(s)</span>
+                            {dn && <span style={{ color: "#8A8370" }}>dernière : {dn}</span>}
+                          </summary>
+                          <div className="px-3 pb-3 text-xs" style={{ color: "#7A7460", minWidth: 0 }}>
+                            <div className="mb-2">{r.conf}</div>
+                            {errorLogs.filter((e) => (e.categorie ?? null) === r.cat).slice(0, 20).map((e) => (
+                              <pre key={e.id} className="whitespace-pre-wrap p-2 rounded mb-2" style={{ background: "#FAF8F1", maxWidth: "100%", overflowWrap: "anywhere", wordBreak: "break-word" }}>
+                                {JSON.stringify({ quand: e.created_at, niveau: e.niveau, version: e.app_version, entreprise: companyNameById[e.company_id] || e.company_id || null, message: e.message, detail: e.contexte || null }, null, 2)}
+                              </pre>
+                            ))}
+                          </div>
+                        </details>
+                      );
+                    })}
+                    <div className="text-xs" style={{ color: "#8A8370", overflowWrap: "anywhere" }}>
+                      Versions de l'application vues sur 24 h : {versions.size > 0 ? [...versions].join(", ") : "aucune"}
+                      {versions.size > 1 ? " — plusieurs versions coexistent : vérifier que tous les appareils sont à jour." : ""}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             {errorLogs === null ? (
               <div className="text-sm py-8 text-center" style={{ color: "#A39C87" }}>Chargement…</div>
             ) : errorLogs.length === 0 ? (

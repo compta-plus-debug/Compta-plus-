@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Authentification
-// @depends CAPTCHA_SITEKEY, LandingPage, clearMembershipCache, friendlyError, hlMeta, hlOffline
+// @depends CAPTCHA_SITEKEY, LandingPage, clearMembershipCache, deconnexionSecurisee, friendlyError, hlMeta, hlOffline
 //   hlOfflineSession, hlOfflineWhyNot, sanitizeUserMessage, supabase, useEffect, useState
 // @exports AdminMfaEnforcer, AuthGate, SecurityPanel
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -165,9 +165,8 @@ function AuthGate({ children }) {
 
 
   const signOut = () => {
-    clearMembershipCache();
     try { sessionStorage.removeItem("compta-plus-mfa-backup-used"); } catch (e) {}
-    supabase.auth.signOut();
+    deconnexionSecurisee();
   };
 
   if (session === undefined && offlineBlocked) {

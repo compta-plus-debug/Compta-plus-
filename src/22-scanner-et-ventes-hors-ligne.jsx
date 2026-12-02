@@ -1,9 +1,9 @@
 // ═══ MODULE ═══
 // @module Scanner et ventes hors ligne
-// @depends X, _membership, fmt, friendlyError, resolveMembership, sanitizeUserMessage, useEffect
+// @depends X, _membership, diagDetail, diagSignaler, fmt, friendlyError, resolveMembership, sanitizeUserMessage, useEffect
 //   useState
 // @exports BarcodeScannerModal, OFL_EVT, OflPanel, oflClear, oflCompanyId, oflEnqueue, oflFinal
-//   oflIsNetworkError, oflLoad, oflProvisionalNumber, oflReserved, oflSyncAll, oflTimeout
+//   oflDiagSet, oflDiagTexte, oflIsNetworkError, oflLoad, oflProvisionalNumber, oflReserved, oflSyncAll, oflTimeout
 // ═══ FIN DE L'EN-TÊTE ═══
 // Fenêtre de scan de code-barres/QR via la caméra du téléphone/ordinateur. Utilise la
 // bibliothèque html5-qrcode chargée en CDN (window.Html5Qrcode). Appelle onScan(code) dès
@@ -136,25 +136,52 @@ function oflTimeout(promise, ms) {
 }
 const oflCompanyId = async () => (_membership && _membership.companyId) || (await oflTimeout(resolveMembership(), 6000)).companyId;
 let _oflSyncing = false;
+let _oflSyncDebut = 0;
+// Diagnostic affiché sous la liste : dernière tentative de synchronisation, son origine et son résultat.
+let _oflDiag = null;
+function oflDiagSet(source, txt) { _oflDiag = { at: Date.now(), src: source || "inconnue", txt }; try { oflNotify(); } catch (e) { /* ignoré */ } }
+function oflDiagTexte() {
+  if (!_oflDiag) return "";
+  const h = new Date(_oflDiag.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return "Dernière tentative (" + _oflDiag.src + ") à " + h + " : " + _oflDiag.txt;
+}
 async function oflSyncAll(ctx) {
-  if (_oflSyncing) return { skipped: true };
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return { offline: true };
+  // Verrou de sécurité : une synchronisation bloquée depuis plus de 90 s ne doit plus empêcher les suivantes.
+  if (_oflSyncing && Date.now() - _oflSyncDebut < 90000) { oflDiagSet(ctx && ctx.source, "ignorée : une synchronisation était déjà en cours"); return { skipped: true }; }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) { oflDiagSet(ctx && ctx.source, "réseau indisponible"); return { offline: true }; }
   try { if (ctx.resetMs) oflPurgeBefore(ctx.resetMs()); } catch (e) { /* ignoré */ }
   if (oflLoad().length === 0) return { done: 0, failed: 0, conflicts: 0 };
+  if (_oflSyncing) diagSignaler("synchro-blocage", "anomalie", "Synchronisation bloquée : verrou libéré après 90 s", { duree_s: Math.round((Date.now() - _oflSyncDebut) / 1000) });
   _oflSyncing = true;
+  _oflSyncDebut = Date.now();
   let done = 0, failed = 0, conflicts = 0;
   try {
     const companyId = (typeof _membership !== "undefined" && _membership && _membership.companyId) || (await oflTimeout(ctx.resolveMembership(), 8000)).companyId;
     for (const q0 of oflLoad()) {
       let it = oflLoad().find((x) => x.qid === q0.qid);
       if (!it) continue;
+      let etapeCourante = "numérotation";
       try {
         // 1. vrai numéro de facture
         if (!it.numberReal) {
-          const { data: n, error } = await oflTimeout(ctx.supabase.rpc("next_invoice_number", { target_company_id: companyId }), 12000);
-          if (error) throw error;
+          // Même clé que lors de la vente : si la première demande a abouti, le même numéro est renvoyé.
+          // Réessai automatique (3 tentatives) en cas de délai, au lieu d'attendre une action manuelle.
+          const cleNum = it.numKey || it.qid;
+          let n = null, derniereErreur = null;
+          for (let tent = 0; tent < 3 && n === null; tent++) {
+            try {
+              const { data, error } = await oflTimeout(ctx.supabase.rpc("next_invoice_number_idem", { target_company_id: companyId, request_key: cleNum }), 12000);
+              if (error) throw error;
+              n = data;
+            } catch (eNum) {
+              derniereErreur = eNum;
+              await new Promise((r) => setTimeout(r, 2000 * (tent + 1)));
+            }
+          }
+          if (n === null) throw derniereErreur || new Error("numérotation impossible");
           it = oflPatch(it.qid, { provNumber: it.provNumber || it.number, number: (ctx.invoicePrefix || "F") + String(n).padStart(4, "0"), numberReal: true });
         }
+        etapeCourante = "stock";
         // 2. stock : vérifié et décrémenté de façon atomique côté base (une seule fois)
         if ((it.stockLines || []).length > 0 && !it.stockDone) {
           let already = false;
@@ -178,6 +205,7 @@ async function oflSyncAll(ctx) {
             }
           }
         }
+        etapeCourante = "écritures locales";
         // 3. état local : produits/mouvements puis facture + écritures (idempotent par identifiant)
         if (it.stockMode === "server") { try { await ctx.refreshStock(); } catch (e) { /* rattrapé au prochain rechargement */ } }
         else if (it.stockMode === "local" && !it.localStockApplied) {
@@ -189,16 +217,19 @@ async function oflSyncAll(ctx) {
         if (it.conflict) fin.invoice = { ...fin.invoice, offlineNote: `Vendue hors ligne — stock insuffisant à la synchronisation : ${it.conflict}. Vérifiez l'inventaire.` };
         ctx.addSale(fin);
         // 4. la vente ne quitte la file qu'une fois confirmée sur le serveur
+        etapeCourante = "confirmation serveur";
         const ok = await ctx.confirm(fin);
         if (ok) { oflRemove(it.qid); done++; ctx.logAudit && ctx.logAudit("Vente", "Vente hors ligne synchronisée", `${it.provNumber || ""} → ${it.number}`); if (ctx.verifyLater) ctx.verifyLater(fin, it); }
-        else { failed++; oflPatch(it.qid, { lastError: "Confirmation en attente de réseau" }); }
+        else { failed++; oflPatch(it.qid, { lastError: "Confirmation en attente de réseau" }); diagSignaler("synchro-vente", "anomalie", "Confirmation serveur non reçue après 60 s", { qid: it.qid, numero: it.number, facture_id: fin.invoice.id, etape: etapeCourante }); }
       } catch (e) {
         failed++; oflPatch(it.qid, { lastError: friendlyError(e) });
+        diagSignaler("synchro-vente", "erreur", "Vente hors ligne non synchronisée (étape : " + etapeCourante + ")", { qid: it.qid, numero: it.number, etape: etapeCourante, lignes_stock: (it.stockLines || []).length }, e);
         if (oflIsNetworkError(e)) break; // réseau retombé : on s'arrête, reprise automatique
       }
     }
   } catch (e) { failed++; }
   finally { _oflSyncing = false; oflNotify(); }
+  oflDiagSet(ctx && ctx.source, "terminée : " + done + " réussie(s), " + failed + " en échec" + (conflicts ? ", " + conflicts + " à vérifier" : ""));
   return { done, failed, conflicts };
 }
 
@@ -228,6 +259,7 @@ function OflPanel({ queue, offline, syncing, onSync, onPrint, onDiscard, canEdit
               </tbody>
             </table>
           </div>
+          {oflDiagTexte() && <div className="text-xs mt-2" style={{ color: "#7A7460" }} data-ofl="diag">{oflDiagTexte()}</div>}
           {!offline && <button className="mt-2 px-3 py-1 rounded text-xs" style={{ background: "#152238", color: "#fff", opacity: syncing ? 0.6 : 1 }} data-ofl="sync" disabled={syncing} onClick={onSync}>{syncing ? "Synchronisation…" : "Synchroniser maintenant"}</button>}
         </div>
       )}

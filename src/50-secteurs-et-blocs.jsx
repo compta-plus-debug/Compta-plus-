@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Secteurs et blocs
-// @depends Plus, friendlyError, supabase, useEffect, useState
+// @depends Plus, diagDetail, diagSignaler, friendlyError, supabase, useEffect, useState
 // @exports SECTEURS_CATALOGUE, SecteursChoixModal, SecteursGestionPanel, loadSecteursInfo, secteursDroits
 // ═══ FIN DE L'EN-TÊTE ═══
 // Blocs par secteur d'activité (étape 1 : le socle).
@@ -83,18 +83,24 @@ function SecteursListe({ sel, onToggle, disabled }) {
 function SecteursChoixModal({ companyId, onSaved, onClose, showToast }) {
   const [sel, setSel] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [confirmation, setConfirmation] = useState(false);
+  const [erreur, setErreur] = useState("");
   const toggle = (id) => setSel((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < SECTEURS_MAX ? [...p, id] : p));
   const save = async () => {
     if (saving) return;
     if (sel.length === 0) { showToast("Choisissez au moins un secteur."); return; }
-    if (!window.confirm("Ce choix est définitif : seul le centre de gestion pourra le modifier, sur demande. Confirmer ces secteurs ?")) return;
+    setErreur("");
     setSaving(true);
     try {
       const { data, error } = await supabase.from("companies").update({ sectors: sel, sectors_locked: true }).eq("id", companyId).select("sectors").maybeSingle();
-      if (error || !data) { showToast(friendlyError(error, "Ce choix n'a pas pu être enregistré. Réessayez ; si le problème continue, contactez le support.")); setSaving(false); return; }
+      if (error || !data) {
+        const msg = friendlyError(error, "Ce choix n'a pas pu être enregistré. Réessayez ; si le problème continue, contactez le support.");
+        diagSignaler("secteurs", "erreur", "Enregistrement des secteurs refusé par le serveur", { entreprise: companyId, nb_secteurs: sel.length, secteurs: sel.join(",") }, error || { message: "aucune ligne mise à jour (réponse vide)" });
+        setErreur(msg); showToast(msg); setSaving(false); return;
+      }
       showToast("Vos secteurs sont enregistrés.");
       onSaved && onSaved();
-    } catch (e) { showToast(friendlyError(e)); setSaving(false); }
+    } catch (e) { const msg = friendlyError(e); setErreur(msg); showToast(msg); setSaving(false); }
   };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(21,34,56,0.55)" }} data-testid="secteurs-modal">
@@ -106,10 +112,21 @@ function SecteursChoixModal({ companyId, onSaved, onClose, showToast }) {
         </p>
         <SecteursListe sel={sel} onToggle={toggle} disabled={saving} />
         <div className="text-xs mt-3" style={{ color: "#7A7460" }} data-testid="secteurs-compte">{sel.length} sur {SECTEURS_MAX} choisis</div>
-        <div className="flex gap-2 mt-4">
-          <button onClick={save} disabled={saving || sel.length === 0} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: saving || sel.length === 0 ? 0.5 : 1 }} data-testid="secteurs-confirmer">Confirmer (définitif)</button>
-          <button onClick={onClose} disabled={saving} className="px-4 py-2 rounded text-sm" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }} data-testid="secteurs-plus-tard">Plus tard</button>
-        </div>
+        {erreur && <div className="text-sm mt-3 rounded p-2" style={{ background: "#F9E6E1", color: "#A6432F" }} data-testid="secteurs-erreur">{erreur}</div>}
+        {!confirmation ? (
+          <div className="flex gap-2 mt-4">
+            <button onClick={() => { if (sel.length === 0) { showToast("Choisissez au moins un secteur."); return; } setErreur(""); setConfirmation(true); }} disabled={saving || sel.length === 0} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: saving || sel.length === 0 ? 0.5 : 1 }} data-testid="secteurs-confirmer">Confirmer (définitif)</button>
+            <button onClick={onClose} disabled={saving} className="px-4 py-2 rounded text-sm" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }} data-testid="secteurs-plus-tard">Plus tard</button>
+          </div>
+        ) : (
+          <div className="mt-4 rounded p-3" style={{ border: "1px solid #E4DFD1", background: "#FAF7EF" }} data-testid="secteurs-recap">
+            <div className="text-sm mb-3" style={{ color: "#152238" }}>Ce choix est définitif : seul le centre de gestion pourra le modifier, sur demande. Confirmer ces secteurs ?</div>
+            <div className="flex gap-2">
+              <button onClick={save} disabled={saving} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: saving ? 0.6 : 1 }} data-testid="secteurs-confirmer-oui">{saving ? "Enregistrement…" : "Oui, confirmer définitivement"}</button>
+              <button onClick={() => setConfirmation(false)} disabled={saving} className="px-4 py-2 rounded text-sm" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }} data-testid="secteurs-revenir">Revenir</button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

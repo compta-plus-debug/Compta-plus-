@@ -380,6 +380,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
 
   const validateSaleCommit = async (invId, date) => {
     let invNumber;
+    let numKey = null; // clé stable : une même vente garde le même numéro, même après une réponse perdue
     let offlineMode = false;      // vente gardée sur l'appareil, synchronisée plus tard
     let offlineStockAttempted = false;
     if (editingInvoiceId && typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -398,7 +399,8 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       // même numéro, contrairement à l'ancien compteur en mémoire locale.
       try {
         const companyId = await oflCompanyId();
-        const { data: n, error } = await oflTimeout(supabase.rpc("next_invoice_number", { target_company_id: companyId }), 6000);
+        numKey = numKey || ("inv-" + uid());
+        const { data: n, error } = await oflTimeout(supabase.rpc("next_invoice_number_idem", { target_company_id: companyId, request_key: numKey }), 10000);
         if (error) throw error;
         invNumber = invoicePrefix(settings) + String(n).padStart(4, "0");
       } catch (e) {
@@ -587,7 +589,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     if (offlineMode) {
       const isProv = String(invNumber).startsWith("HL-");
       const queued = oflEnqueue({
-        qid: uid(), invId, number: invNumber, numberReal: !isProv, provNumber: isProv ? invNumber : undefined,
+        qid: uid(), invId, number: invNumber, numberReal: !isProv, provNumber: isProv ? invNumber : undefined, numKey: numKey || undefined,
         stockAttempted: offlineStockAttempted, date, createdAt: new Date().toISOString(),
         invoice: newInvoice, entries: [saleEntry, cogsEntry].filter(Boolean),
         stockLines: stockLinesForGate.map((l) => ({ productId: l.productId, qty: l.qty, name: l.product.name })),

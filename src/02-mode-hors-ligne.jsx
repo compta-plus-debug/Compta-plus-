@@ -1,10 +1,55 @@
 // ═══ MODULE ═══
 // @module Mode hors ligne
-// @depends —
-// @exports HL_EVT, _hlNetBadUntil, hlCacheAll, hlCachePut, hlClearCache, hlKeys, hlMeta, hlNetDown
+// @depends APP_VERSION, supabase, clearMembershipCache, oflLoad, _membership
+// @exports HL_EVT, _hlNetBadUntil, deconnexionSecurisee, hlCacheAll, hlCachePut, hlClearCache, hlKeys, hlMeta, hlNetDown, hlDetailEnAttente
 //   hlOffline, hlOfflineAllowed, hlOfflineSession, hlOfflineWhyNot, hlOverlay, hlPendAll
-//   hlPendDel, hlPendMark, hlPinMark, hlPinValid, hlSaveMeta
+//   hlPendDel, hlPendMark, hlPinMark, hlPinValid, hlSaveMeta, diagDetail, diagSignaler
 // ═══ FIN DE L'EN-TÊTE ═══
+// ── Diagnostic silencieux (contrôle de conformité) ─────────────────────────
+// Enregistre dans error_logs, sans rien afficher à l'utilisateur, les défaillances et anomalies
+// techniques, avec le détail brut nécessaire à leur correction. Aucune donnée métier (noms, montants,
+// contenu des ventes) : uniquement identifiants, codes et messages techniques. Ne casse jamais l'application.
+const _diagCompteur = {};
+function diagDetail(err) {
+  const d = {};
+  try {
+    if (!err) return d;
+    if (err.name) d.nom = String(err.name);
+    if (err.message) d.message = String(err.message).slice(0, 500);
+    if (err.code) d.code = String(err.code);
+    if (err.details) d.details = String(err.details).slice(0, 300);
+    if (err.hint) d.hint = String(err.hint).slice(0, 300);
+    if (err.status) d.statut_http = err.status;
+  } catch (e) { /* ignoré */ }
+  return d;
+}
+function diagSignaler(categorie, niveau, resume, contexte, err) {
+  try {
+    const cle = categorie + "|" + String(resume).slice(0, 120);
+    _diagCompteur[cle] = (_diagCompteur[cle] || 0) + 1;
+    if (_diagCompteur[cle] > 3) return; // anti-inondation : 3 occurrences par session et par type
+    const detail = Object.assign({
+      navigateur_en_ligne: typeof navigator !== "undefined" ? navigator.onLine : null,
+      ecran: typeof window !== "undefined" ? (window.location.hash || window.location.pathname) : null,
+      occurrence_session: _diagCompteur[cle],
+    }, contexte || {}, diagDetail(err));
+    let cid = null, email = null;
+    try { cid = (_membership && _membership.companyId) || null; email = (_membership && _membership.email) || null; } catch (e) { /* ignoré */ }
+    supabase.from("error_logs").insert({
+      message: String(resume).slice(0, 2000),
+      stack: err && err.stack ? String(err.stack).slice(0, 4000) : null,
+      url: window.location.href,
+      app_version: APP_VERSION,
+      user_email: email,
+      company_id: cid,
+      user_agent: navigator.userAgent,
+      categorie,
+      niveau,
+      contexte: detail,
+    }).then(() => {}, () => {});
+  } catch (e) { /* le diagnostic ne doit jamais faire planter l'application */ }
+}
+
 // ── Chantier H : hors-ligne étendu ──────────────────────────────────────────
 // 1) Cache local (IndexedDB) de la dernière version connue de chaque catégorie de données.
 // 2) Journal des modifications NON synchronisées : quand une sauvegarde échoue (pas de réseau),
@@ -82,6 +127,35 @@ async function hlClearCache() {
   for (const k of await hlKeys("cache:")) await hlDelK(k);
   try { localStorage.removeItem(HL_META_KEY); } catch (e) { /* ignoré */ }
   hlPinClear();
+}
+// Éléments non envoyés pour l'entreprise CONNECTÉE uniquement (pas ceux d'autres entreprises de l'appareil).
+async function hlDetailEnAttente() {
+  const cid = (typeof _membership !== "undefined" && _membership && _membership.companyId) || null;
+  let cats = [];
+  if (cid) {
+    try { cats = (await hlKeys(`pend:${cid}:`)).map((k) => k.slice(`pend:${cid}:`.length)); } catch (e) { cats = []; }
+  }
+  let fichier = 0;
+  try { if (typeof oflLoad === "function") fichier = oflLoad().length; } catch (e) { fichier = 0; }
+  return { cats, fichier, total: cats.length + fichier };
+}
+// Déconnexion sûre : aucune donnée non envoyée n'est jamais effacée.
+// - rien en attente : on efface le cache local de l'entreprise sur cet appareil ;
+// - quelque chose en attente : confirmation, et tout est conservé pour la prochaine connexion.
+async function deconnexionSecurisee() {
+  let d = { cats: [], fichier: 0, total: 0 };
+  try { d = await hlDetailEnAttente(); } catch (e) { d = { cats: [], fichier: 0, total: 0 }; }
+  if (d.total > 0) {
+    const lignes = [];
+    if (d.fichier > 0) lignes.push(d.fichier + " vente(s) hors ligne");
+    if (d.cats.length > 0) lignes.push("Des modifications ne sont pas encore envoyées au serveur.");
+    const ok = window.confirm(lignes.join("\n") + "\n\nSi vous vous déconnectez maintenant, elles restent sur cet appareil et seront envoyées à votre prochaine connexion. Continuer ?");
+    if (!ok) return;
+  } else {
+    try { await hlClearCache(); } catch (e) { /* ignoré */ }
+  }
+  clearMembershipCache();
+  supabase.auth.signOut();
 }
 function hlSaveMeta(membership) {
   try {
