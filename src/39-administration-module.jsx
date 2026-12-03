@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Administration module
 // @depends APP_VERSION, BK_LABELS, CURRENCIES, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS, DEFAULT_PRODUCTS
-//   DEFAULT_SUPPLIERS, GroupedTabNav, NET_MSG, PartialResetPanel, Plus, RestorePreviewModal
+//   DEFAULT_SUPPLIERS, GroupedTabNav, NET_MSG, PartialResetPanel, PricePolicyPanel, Plus, RestorePreviewModal
 //   TAX_SYSTEMS, bkBalance, bkBuildFile, bkDiff, bkDownload, bkVerify, ecInviteError, fmt
 //   genInviteToken, invoicePrefix, isFutureDate, isLocked, logClientError, oflClear, rangModule
 //   resizeImage, resolveMembership, roleLabel, rpSave, supabase, todayStr, uid, useBackNav
@@ -1010,6 +1010,8 @@ function AdminModule({
           <BluetoothPrinterCard showToast={showToast} settings={settings} />
 
           <StockMethodPanel settings={settings} setSettings={setSettings} accounts={accounts} entries={entries} setEntries={setEntries} products={products} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
+
+          <PricePolicyPanel settings={settings} setSettings={setSettings} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
 
           <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }}>
             <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Note de bas de facture</div>

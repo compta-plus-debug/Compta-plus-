@@ -220,10 +220,10 @@ async function oflSyncAll(ctx) {
         etapeCourante = "confirmation serveur";
         const ok = await ctx.confirm(fin);
         if (ok) { oflRemove(it.qid); done++; ctx.logAudit && ctx.logAudit("Vente", "Vente hors ligne synchronisée", `${it.provNumber || ""} → ${it.number}`); if (ctx.verifyLater) ctx.verifyLater(fin, it); }
-        else { failed++; oflPatch(it.qid, { lastError: "Confirmation en attente de réseau" }); diagSignaler("synchro-vente", "anomalie", "Confirmation serveur non reçue après 60 s", { qid: it.qid, numero: it.number, facture_id: fin.invoice.id, etape: etapeCourante }); }
+        else { failed++; oflPatch(it.qid, { lastError: "Confirmation en attente de réseau" }); diagSignaler("synchro-vente", "anomalie", "Confirmation serveur non reçue après 60 s", { qid: it.qid, etape: etapeCourante }); }
       } catch (e) {
         failed++; oflPatch(it.qid, { lastError: friendlyError(e) });
-        diagSignaler("synchro-vente", "erreur", "Vente hors ligne non synchronisée (étape : " + etapeCourante + ")", { qid: it.qid, numero: it.number, etape: etapeCourante, lignes_stock: (it.stockLines || []).length }, e);
+        diagSignaler("synchro-vente", "erreur", "Vente hors ligne non synchronisée (étape : " + etapeCourante + ")", { qid: it.qid, etape: etapeCourante, lignes_stock: (it.stockLines || []).length }, e);
         if (oflIsNetworkError(e)) break; // réseau retombé : on s'arrête, reprise automatique
       }
     }

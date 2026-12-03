@@ -2,9 +2,63 @@
 // @module Administration stock et sauvegardes
 // @depends APP_VERSION, RotateCcw, computeBalances, fmt, isFutureDate, isLocked, todayStr, uid, useEffect
 //   useState
-// @exports BK_LABELS, PartialResetPanel, RestorePreviewModal, bkBalance, bkBuildFile, bkDiff, bkDownload
+// @exports BK_LABELS, PartialResetPanel, PricePolicyPanel, RestorePreviewModal, bkBalance, bkBuildFile, bkDiff, bkDownload
 //   bkVerify, rpSave
 // ═══ FIN DE L'EN-TÊTE ═══
+// ── Politique de prix (optionnelle, désactivée par défaut) ─────────────────
+// Réglage réservé à l'administrateur principal. Sans effet tant qu'elle n'est pas activée.
+// Les remises restent enregistrées dans la vente ; seul le motif devient obligatoire au-delà du seuil.
+function PricePolicyPanel({ settings, setSettings, isPrimaryAdmin, showToast, logAudit }) {
+  const pol = settings.pricePolicy || {};
+  const [actif, setActif] = useState(pol.actif === true);
+  const [remiseMaxPct, setRemiseMaxPct] = useState(pol.remiseMaxPct || "");
+  const [remiseMaxMontant, setRemiseMaxMontant] = useState(pol.remiseMaxMontant || "");
+  const [prixPlancherActif, setPrixPlancherActif] = useState(pol.prixPlancherActif === true);
+  if (!isPrimaryAdmin) return null;
+  const enregistrer = () => {
+    const nPct = Math.max(0, Math.min(100, Number(remiseMaxPct) || 0));
+    const nMont = Math.max(0, Number(remiseMaxMontant) || 0);
+    setSettings({ ...settings, pricePolicy: { actif, remiseMaxPct: nPct, remiseMaxMontant: nMont, prixPlancherActif } });
+    logAudit("Administration", "Politique de prix", actif
+      ? `active : remise max ${nPct} % / ${nMont} ; prix plancher ${prixPlancherActif ? "oui" : "non"}`
+      : "désactivée");
+    showToast("Politique de prix enregistrée.");
+  };
+  const champ = { borderColor: "#DDD6C4" };
+  return (
+    <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }} data-testid="politique-prix">
+      <h3 className="text-base font-semibold mb-1" style={{ color: "#1F1B14" }}>Politique de prix</h3>
+      <p className="text-xs mb-4" style={{ color: "#8A8370" }}>
+        Facultative. Au-delà du seuil, le motif de la remise devient obligatoire à la vente. Le journal comptable n'est pas modifié. 0 = pas de limite.
+      </p>
+      <label className="flex items-center gap-2 text-sm mb-4">
+        <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} data-testid="pp-actif" />
+        Activer la politique de prix
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <div>
+          <label className="text-xs" style={{ color: "#8A8370" }}>Remise maximale (%)</label>
+          <input type="number" min="0" max="100" value={remiseMaxPct} onChange={(e) => setRemiseMaxPct(e.target.value)} placeholder="0"
+            data-testid="pp-pct" className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={champ} />
+        </div>
+        <div>
+          <label className="text-xs" style={{ color: "#8A8370" }}>Remise maximale (montant)</label>
+          <input type="number" min="0" value={remiseMaxMontant} onChange={(e) => setRemiseMaxMontant(e.target.value)} placeholder="0"
+            data-testid="pp-montant" className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={champ} />
+          <p className="text-xs mt-1" style={{ color: "#A39C87" }}>Par unité pour une ligne ; total pour la remise globale.</p>
+        </div>
+      </div>
+      <label className="flex items-center gap-2 text-sm mb-4">
+        <input type="checkbox" checked={prixPlancherActif} onChange={(e) => setPrixPlancherActif(e.target.checked)} data-testid="pp-plancher" />
+        Appliquer le prix plancher défini par article (au catalogue)
+      </label>
+      <button onClick={enregistrer} data-testid="pp-enregistrer" className="px-4 py-2 text-sm rounded text-white" style={{ background: "#1F1B14" }}>
+        Enregistrer la politique de prix
+      </button>
+    </div>
+  );
+}
+
 // ── Changement de méthode de stock avec écriture de régularisation ─────────
 function StockMethodPanel({ settings, setSettings, accounts, entries, setEntries, products, isPrimaryAdmin, showToast, logAudit }) {
   const current = settings.stockValuationMethod === "actif" ? "actif" : "charge";

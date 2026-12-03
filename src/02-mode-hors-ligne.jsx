@@ -10,15 +10,15 @@
 // techniques, avec le détail brut nécessaire à leur correction. Aucune donnée métier (noms, montants,
 // contenu des ventes) : uniquement identifiants, codes et messages techniques. Ne casse jamais l'application.
 const _diagCompteur = {};
+// Détail technique d'une erreur. Liste blanche : le texte libre de la base (« details », « hint ») peut
+// contenir des valeurs de données, il n'est donc jamais transmis. Les valeurs entre parenthèses sont masquées.
 function diagDetail(err) {
   const d = {};
   try {
     if (!err) return d;
-    if (err.name) d.nom = String(err.name);
-    if (err.message) d.message = String(err.message).slice(0, 500);
-    if (err.code) d.code = String(err.code);
-    if (err.details) d.details = String(err.details).slice(0, 300);
-    if (err.hint) d.hint = String(err.hint).slice(0, 300);
+    if (err.name) d.nom = String(err.name).slice(0, 60);
+    if (err.message) d.message = String(err.message).replace(/\(([^)]*)\)\s*=\s*\([^)]*\)/g, "(…)").slice(0, 300);
+    if (err.code) d.code = String(err.code).slice(0, 40);
     if (err.status) d.statut_http = err.status;
   } catch (e) { /* ignoré */ }
   return d;
@@ -28,19 +28,19 @@ function diagSignaler(categorie, niveau, resume, contexte, err) {
     const cle = categorie + "|" + String(resume).slice(0, 120);
     _diagCompteur[cle] = (_diagCompteur[cle] || 0) + 1;
     if (_diagCompteur[cle] > 3) return; // anti-inondation : 3 occurrences par session et par type
+    // Données techniques uniquement : aucun e-mail, aucun contenu de vente, de facture ou de client.
     const detail = Object.assign({
       navigateur_en_ligne: typeof navigator !== "undefined" ? navigator.onLine : null,
-      ecran: typeof window !== "undefined" ? (window.location.hash || window.location.pathname) : null,
+      ecran: typeof window !== "undefined" ? window.location.pathname : null,
       occurrence_session: _diagCompteur[cle],
     }, contexte || {}, diagDetail(err));
-    let cid = null, email = null;
-    try { cid = (_membership && _membership.companyId) || null; email = (_membership && _membership.email) || null; } catch (e) { /* ignoré */ }
+    let cid = null;
+    try { cid = (_membership && _membership.companyId) || null; } catch (e) { /* ignoré */ }
     supabase.from("error_logs").insert({
-      message: String(resume).slice(0, 2000),
+      message: String(resume).slice(0, 300),
       stack: err && err.stack ? String(err.stack).slice(0, 4000) : null,
-      url: window.location.href,
+      url: window.location.pathname,
       app_version: APP_VERSION,
-      user_email: email,
       company_id: cid,
       user_agent: navigator.userAgent,
       categorie,

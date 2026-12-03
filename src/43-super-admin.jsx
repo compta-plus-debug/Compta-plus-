@@ -959,7 +959,7 @@ function SuperAdminModule({ showToast }) {
                             <div className="mb-2">{r.conf}</div>
                             {errorLogs.filter((e) => (e.categorie ?? null) === r.cat).slice(0, 20).map((e) => (
                               <pre key={e.id} className="whitespace-pre-wrap p-2 rounded mb-2" style={{ background: "#FAF8F1", maxWidth: "100%", overflowWrap: "anywhere", wordBreak: "break-word" }}>
-                                {JSON.stringify({ quand: e.created_at, niveau: e.niveau, version: e.app_version, entreprise: companyNameById[e.company_id] || e.company_id || null, message: e.message, detail: e.contexte || null }, null, 2)}
+                                {JSON.stringify({ quand: e.created_at, niveau: e.niveau, version: e.app_version, entreprise_id: e.company_id || null, message: e.message, detail: e.contexte || null }, null, 2)}
                               </pre>
                             ))}
                           </div>

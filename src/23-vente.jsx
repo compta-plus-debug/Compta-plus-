@@ -18,6 +18,91 @@
 // à un rechargement de la page. Il est propre à l'entreprise et au compte connecté, expire après 6 heures,
 // et se vide de lui-même dès que la vente est enregistrée ou le panier vidé.
 const POS_DRAFT_TTL_MS = 6 * 3600 * 1000;
+
+// Politique de prix (optionnelle, réglée par l'administrateur). Une remise dépasse le seuil si son % ou son montant
+// dépasse le maximum. Pour une ligne, le montant est par unité ; pour la remise globale, il est le total.
+const remiseDepasseSeuil = (pol, pct, montant) => {
+  if (!pol || pol.actif !== true) return false;
+  const maxPct = Number(pol.remiseMaxPct) || 0;
+  const maxMont = Number(pol.remiseMaxMontant) || 0;
+  return (maxPct > 0 && Number(pct) > maxPct) || (maxMont > 0 && Number(montant) > maxMont);
+};
+// Variations de prix : remises et changements de prix, lecture seule (Administrateur, Gestionnaire, Consultant).
+const ROLES_VARIATIONS_PRIX = ["Administrateur", "Éditeur", "Lecture seule"];
+function VariationsPrix({ invoices, products }) {
+  const lignes = [];
+  (invoices || []).filter((i) => i.status !== "annulée").forEach((inv) => {
+    (inv.lines || []).forEach((l) => {
+      const brut = (Number(l.price) || 0) * (Number(l.qty) || 0);
+      const remise = (Number(l.discountAmt) || 0) > 0
+        ? Math.min(Number(l.discountAmt) * (Number(l.qty) || 0), brut)
+        : brut * ((Number(l.discountPct) || 0) / 100);
+      if (remise > 0) lignes.push({ inv, article: l.name, montant: remise, motif: l.discountReason || "", seuil: l.remiseAuDessusSeuil === true });
+    });
+    if ((Number(inv.globalDiscountAmount) || 0) > 0) {
+      lignes.push({ inv, article: "Remise globale", montant: Number(inv.globalDiscountAmount), motif: inv.globalDiscountReason || "", seuil: inv.globalRemiseAuDessusSeuil === true });
+    }
+  });
+  const regrouper = (cle) => {
+    const m = {};
+    lignes.forEach((r) => { const k = cle(r) || "—"; m[k] = m[k] || { nb: 0, total: 0 }; m[k].nb += 1; m[k].total += r.montant; });
+    return Object.entries(m).sort((a, b) => b[1].total - a[1].total);
+  };
+  const tableau = (titre, entrees) => (
+    <div className="mb-5">
+      <h4 className="text-sm font-semibold mb-2" style={{ color: "#1F1B14" }}>{titre}</h4>
+      {entrees.length === 0 ? <p className="text-xs" style={{ color: "#A39C87" }}>Aucune remise.</p> : (
+        <div className="overflow-x-auto"><table className="w-full text-sm">
+          <tbody>{entrees.map(([k, v]) => (
+            <tr key={k} style={{ borderBottom: "1px solid #EEE9DA" }}>
+              <td className="py-1.5 pr-3">{k}</td>
+              <td className="py-1.5 pr-3 tabular text-right">{v.nb}</td>
+              <td className="py-1.5 tabular text-right">−{fmt(v.total)}</td>
+            </tr>))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+  const changements = (products || []).flatMap((p) => (p.priceHistory || []).map((h) => ({ ...h, article: p.name })))
+    .sort((a, b) => String(b.at || b.date).localeCompare(String(a.at || a.date)));
+  const seuilDepasse = lignes.filter((r) => r.seuil).sort((a, b) => String(b.inv.date).localeCompare(String(a.inv.date)));
+  return (
+    <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }} data-testid="variations-prix">
+      <p className="text-xs mb-4" style={{ color: "#8A8370" }}>Lecture seule. Les remises sont enregistrées avec chaque vente. Les changements de prix sont tracés depuis la mise en service de cette fonction.</p>
+      {tableau("Remises par vendeur", regrouper((r) => r.inv.soldByName || "Non renseigné"))}
+      {tableau("Remises par article", regrouper((r) => r.article))}
+      {tableau("Remises par client", regrouper((r) => r.inv.client))}
+      {tableau("Remises par mode de paiement", regrouper((r) => r.inv.paymentMode))}
+      <div className="mb-5">
+        <h4 className="text-sm font-semibold mb-2" style={{ color: "#1F1B14" }}>Changements de prix du catalogue</h4>
+        {changements.length === 0 ? <p className="text-xs" style={{ color: "#A39C87" }}>Aucun changement de prix enregistré.</p> : (
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <tbody>{changements.map((h, idx) => (
+              <tr key={idx} style={{ borderBottom: "1px solid #EEE9DA" }}>
+                <td className="py-1.5 pr-3 text-xs">{h.date}</td>
+                <td className="py-1.5 pr-3">{h.article}</td>
+                <td className="py-1.5 pr-3 tabular text-right">{fmt(h.ancien)} → {fmt(h.nouveau)}</td>
+              </tr>))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div>
+        <h4 className="text-sm font-semibold mb-2" style={{ color: "#1F1B14" }}>Remises au-dessus du seuil de la politique de prix</h4>
+        {seuilDepasse.length === 0 ? <p className="text-xs" style={{ color: "#A39C87" }}>Aucune.</p> : (
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <tbody>{seuilDepasse.map((r, idx) => (
+              <tr key={idx} style={{ borderBottom: "1px solid #EEE9DA" }}>
+                <td className="py-1.5 pr-3 text-xs">{r.inv.date}</td>
+                <td className="py-1.5 pr-3">{r.inv.number} · {r.article}</td>
+                <td className="py-1.5 pr-3 tabular text-right">−{fmt(r.montant)}</td>
+                <td className="py-1.5 text-xs" style={{ color: r.motif ? "#1F1B14" : "#A6432F" }}>{r.motif || "Aucun motif"}</td>
+              </tr>))}</tbody>
+          </table></div>
+        )}
+      </div>
+    </div>
+  );
+}
 const _posDrafts = {};
 function posDraftKey(email) { return "compta-plus-pos-draft:" + ((_membership && _membership.companyId) || "x") + ":" + (email || ""); }
 function posDraftLoad(key) {
@@ -266,16 +351,18 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     const clamped = Math.max(0, Number(amt) || 0);
     setCart((c) => c.map((l) => (l.productId === productId ? { ...l, discountAmt: clamped, discountPct: 0 } : l)));
   };
+  const changeLineReason = (productId, txt) => setCart((c) => c.map((l) => (l.productId === productId ? { ...l, discountReason: txt } : l)));
   const removeLine = (productId) => setCart((c) => c.filter((l) => l.productId !== productId));
 
   const [globalDiscountPct, setGlobalDiscountPct] = useState(() => (dr && dr.globalDiscountPct) || 0);
   const [globalDiscountAmt, setGlobalDiscountAmt] = useState(() => (dr && dr.globalDiscountAmt) || 0);
+  const [globalDiscountReason, setGlobalDiscountReason] = useState(() => (dr && dr.globalDiscountReason) || "");
   const [fees, setFees] = useState(() => (dr && Array.isArray(dr.fees) ? dr.fees : [])); // { id, label, amount, account }
   // Garde le brouillon à jour (sauf pendant la modification d'une facture déjà enregistrée).
   useEffect(() => {
     if (editingInvoiceId) return;
-    posDraftSave(draftKey, { cart, client, clientPhone, paymentMode, partialPaymentAmount, partialPaymentAccount, saleDate, globalDiscountPct, globalDiscountAmt, fees });
-  }, [draftKey, editingInvoiceId, cart, client, paymentMode, partialPaymentAmount, partialPaymentAccount, saleDate, globalDiscountPct, globalDiscountAmt, fees]);
+    posDraftSave(draftKey, { cart, client, clientPhone, paymentMode, partialPaymentAmount, partialPaymentAccount, saleDate, globalDiscountPct, globalDiscountAmt, globalDiscountReason, fees });
+  }, [draftKey, editingInvoiceId, cart, client, paymentMode, partialPaymentAmount, partialPaymentAccount, saleDate, globalDiscountPct, globalDiscountAmt, globalDiscountReason, fees]);
   const revenueAccounts = accounts.filter((a) => a.type === "Produit");
   const addFee = () => setFees((f) => [...f, { id: uid(), label: "", amount: "", account: revenueAccounts[0]?.code }]);
   const updateFee = (id, patch) => setFees((f) => f.map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -311,6 +398,25 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     if (paymentMode === "credit" && !client) {
       showToast("Indiquez le nom du client pour une vente à crédit.");
       return;
+    }
+    // Politique de prix : motif obligatoire au-delà du seuil, et prix plancher par article (si activés).
+    const pol = settings.pricePolicy;
+    if (pol && pol.actif === true) {
+      for (const l of cartLines) {
+        if (remiseDepasseSeuil(pol, l.discountPct, l.discountAmt) && !String(l.discountReason || "").trim()) {
+          showToast(`Motif obligatoire : la remise sur « ${l.product?.name || "cet article"} » dépasse le seuil de la politique de prix.`);
+          return;
+        }
+        if (pol.prixPlancherActif === true && l.product && Number(l.product.prixPlancher) > 0 && l.qty > 0
+          && l.subtotal / l.qty < Number(l.product.prixPlancher)) {
+          showToast(`Prix plancher : la remise sur « ${l.product?.name} » fait passer le prix sous ${fmt(Number(l.product.prixPlancher))}.`);
+          return;
+        }
+      }
+      if (remiseDepasseSeuil(pol, Number(globalDiscountPct) || 0, Number(globalDiscountAmt) || 0) && !globalDiscountReason.trim()) {
+        showToast("Motif obligatoire : la remise globale dépasse le seuil de la politique de prix.");
+        return;
+      }
     }
     const invId = uid();
     const date = saleDate || todayStr();
@@ -540,6 +646,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     }
     }
     const invoiceBeingEdited = editingInvoiceId ? invoices.find((i) => i.id === editingInvoiceId) : null;
+    const pol = settings.pricePolicy; // politique de prix (motifs de remise enregistrés sur la facture)
     const newInvoice = {
       id: editingInvoiceId || invId,
       number: invNumber,
@@ -548,10 +655,12 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       client: client || "Client comptant",
       ...(clientAddr.trim() && settings.clientAddressOnInvoice !== false ? { clientAddress: clientAddr.trim() } : {}),
       ...(clientPhone.trim() ? { clientPhone: clientPhone.trim() } : {}),
-      lines: cartLines.map((l) => ({ productId: l.productId, name: l.product.name, qty: l.qty, price: l.product.price, discountPct: l.discountPct || 0, discountAmt: l.discountAmt || 0, subtotal: l.subtotal, tva: l.product.tva, taxAmount: l.taxAmount })),
+      lines: cartLines.map((l) => ({ productId: l.productId, name: l.product.name, qty: l.qty, price: l.product.price, discountPct: l.discountPct || 0, discountAmt: l.discountAmt || 0, subtotal: l.subtotal, tva: l.product.tva, taxAmount: l.taxAmount, discountReason: String(l.discountReason || "").trim(), remiseAuDessusSeuil: remiseDepasseSeuil(pol, l.discountPct, l.discountAmt) })),
       globalDiscountPct: Number(globalDiscountPct) || 0,
       globalDiscountAmtInput: Number(globalDiscountAmt) || 0,
       globalDiscountAmount,
+      globalDiscountReason: globalDiscountReason.trim(),
+      globalRemiseAuDessusSeuil: remiseDepasseSeuil(pol, Number(globalDiscountPct) || 0, Number(globalDiscountAmt) || 0),
       fees: fees.filter((f) => Number(f.amount) > 0).map((f) => ({ label: f.label || "Frais", amount: Number(f.amount), account: f.account })),
       totalHT,
       totalTax,
@@ -920,7 +1029,8 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       showToast("Un ou plusieurs articles de cette facture ont été supprimés du catalogue ; modification impossible. Vous pouvez la supprimer et en recréer une.");
       return;
     }
-    setCart(inv.lines.map((l) => ({ productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0, discountAmt: l.discountAmt || 0 })));
+    setCart(inv.lines.map((l) => ({ productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0, discountAmt: l.discountAmt || 0, discountReason: l.discountReason || "" })));
+    setGlobalDiscountReason(inv.globalDiscountReason || "");
     setClient(inv.client === "Client comptant" ? "" : inv.client);
     setClientAddr(inv.clientAddress || ""); setClientAddrTouched(true); setClientPhone(inv.clientPhone || ""); setClientPhoneTouched(true);
     setPaymentMode(inv.paymentMode);
@@ -974,6 +1084,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     }
     const base = { ...newProduct, price: Number(newProduct.price), costPrice: Number(newProduct.costPrice || 0), tva: Number(newProduct.tva) };
     delete base.image; // la photo est stockée à part, voir productImages plus bas
+    if (Number(newProduct.prixPlancher) > 0) base.prixPlancher = Number(newProduct.prixPlancher); else delete base.prixPlancher;
     if (base.type === "marchandise") {
       base.stock = Number(newProduct.stock || 0);
       base.seuil = Number(newProduct.seuil || 5);
@@ -983,7 +1094,16 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     }
 
     if (editingProductId) {
-      setProducts((prev) => prev.map((p) => (p.id === editingProductId ? { ...base, id: editingProductId } : p)));
+      // Historique des prix : chaque changement de prix est ajouté, les anciens restent (suivi à partir de cette version).
+      setProducts((prev) => prev.map((p) => {
+        if (p.id !== editingProductId) return p;
+        const historique = Array.isArray(p.priceHistory) ? p.priceHistory : [];
+        const changePrix = Number(p.price) !== Number(base.price);
+        const nouvelHistorique = changePrix
+          ? [...historique, { date: todayStr(), at: new Date().toISOString(), ancien: Number(p.price), nouveau: Number(base.price) }]
+          : historique;
+        return { ...base, id: editingProductId, priceHistory: nouvelHistorique };
+      }));
       setProductImages((prev) => {
         const next = { ...prev };
         if (newProduct.image) next[editingProductId] = newProduct.image; else delete next[editingProductId];
@@ -1007,7 +1127,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     setEditingProductId(p.id);
     setNewProduct({
       code: p.code, name: p.name, price: p.price, costPrice: p.costPrice ?? "", tva: p.tva, type: p.type, account: p.account,
-      stock: p.stock ?? "", seuil: p.seuil ?? "", image: productImages[p.id] ?? null,
+      stock: p.stock ?? "", seuil: p.seuil ?? "", prixPlancher: p.prixPlancher ?? "", image: productImages[p.id] ?? null,
     });
   };
 
@@ -1041,7 +1161,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       <OflPanel queue={oflQ} offline={!oflOnline} syncing={oflSyncingUi} canEdit={role !== "Lecture seule"} onPrint={(it) => setPrintInvoice(oflFinal(it).invoice)} onSync={async () => { setOflSyncingUi(true); try { window.dispatchEvent(new Event("compta-plus-ofl-sync")); await new Promise((r) => setTimeout(r, 1500)); } finally { setOflSyncingUi(false); } }} />
 
       <div className="flex gap-1 mb-6 overflow-x-auto">
-        {[["pos", "Point de vente"], ["factures", "Factures"], ["rapport", "Rapport journalier"], ["catalogue", "Catalogue"]].map(([id, label]) => (
+        {[["pos", "Point de vente"], ["factures", "Factures"], ["rapport", "Rapport journalier"], ...(ROLES_VARIATIONS_PRIX.includes(role) ? [["variations", "Variations de prix"]] : []), ["catalogue", "Catalogue"]].map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -1241,6 +1361,11 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
                         soit −{fmt(Number(l.discountAmt))} × {l.qty} = −{fmt(l.lineDiscount)}
                       </div>
                     )}
+                    {(l.discountPct > 0 || l.discountAmt > 0) && (
+                      <input data-testid="remise-motif" value={l.discountReason || ""} onChange={(e) => changeLineReason(l.productId, e.target.value)}
+                        placeholder={remiseDepasseSeuil(settings.pricePolicy, l.discountPct, l.discountAmt) ? "Motif obligatoire (au-delà du seuil)" : "Motif de la remise (optionnel)"}
+                        className="w-full border rounded px-1.5 py-0.5 text-xs mt-1" style={{ borderColor: "#DDD6C4" }} />
+                    )}
                   </div>
                 ))}
               </div>
@@ -1261,6 +1386,11 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
                 </div>
               </div>
 
+              {(Number(globalDiscountPct) > 0 || Number(globalDiscountAmt) > 0) && (
+                <input data-testid="remise-globale-motif" value={globalDiscountReason} onChange={(e) => setGlobalDiscountReason(e.target.value)}
+                  placeholder={remiseDepasseSeuil(settings.pricePolicy, Number(globalDiscountPct) || 0, Number(globalDiscountAmt) || 0) ? "Motif obligatoire (au-delà du seuil)" : "Motif de la remise globale (optionnel)"}
+                  className="w-full border rounded px-1.5 py-1 text-xs mb-3" style={{ borderColor: "#DDD6C4" }} />
+              )}
               <div className="text-xs mb-1.5" style={{ color: "#8A8370" }}>Autres frais (transport, livraison...)</div>
               {fees.map((f) => (
                 <div key={f.id} className="flex items-center gap-1.5 mb-1.5">
@@ -1802,6 +1932,9 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
         );
       })()}
 
+      {tab === "variations" && ROLES_VARIATIONS_PRIX.includes(role) && (
+        <VariationsPrix invoices={invoices} products={products} />
+      )}
       {tab === "catalogue" && (
         <div style={role === "Vendeur" ? { pointerEvents: "none", opacity: 0.6 } : undefined}>
         <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }}>
@@ -1844,6 +1977,12 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
             <div>
               <label className="text-xs" style={{ color: "#8A8370" }}>Prix HT (vente)</label>
               <input data-testid="cat-price" type="number" value={newProduct.price} onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
+            </div>
+            <div>
+              <label className="text-xs" style={{ color: "#8A8370" }}>Prix plancher (optionnel)</label>
+              <input type="number" min="0" value={newProduct.prixPlancher ?? ""} onChange={(e) => setNewProduct({ ...newProduct, prixPlancher: e.target.value })}
+                placeholder="0" title="Appliqué seulement si la politique de prix l'exige (Administration)"
                 className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
             </div>
             <div>

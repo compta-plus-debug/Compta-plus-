@@ -95,7 +95,7 @@ function SecteursChoixModal({ companyId, onSaved, onClose, showToast }) {
       const { data, error } = await supabase.from("companies").update({ sectors: sel, sectors_locked: true }).eq("id", companyId).select("sectors").maybeSingle();
       if (error || !data) {
         const msg = friendlyError(error, "Ce choix n'a pas pu être enregistré. Réessayez ; si le problème continue, contactez le support.");
-        diagSignaler("secteurs", "erreur", "Enregistrement des secteurs refusé par le serveur", { entreprise: companyId, nb_secteurs: sel.length, secteurs: sel.join(",") }, error || { message: "aucune ligne mise à jour (réponse vide)" });
+        diagSignaler("secteurs", "erreur", "Enregistrement des secteurs refusé par le serveur", { entreprise: companyId, nb_secteurs: sel.length }, error || { message: "aucune ligne mise à jour (réponse vide)" });
         setErreur(msg); showToast(msg); setSaving(false); return;
       }
       showToast("Vos secteurs sont enregistrés.");
