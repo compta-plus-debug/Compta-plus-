@@ -95,8 +95,8 @@ const DEFAULT_ACCOUNTS = [
   { code: "108", name: "Report d'ouverture (solde initial)", type: "Capitaux propres" },
   { code: "411", name: "Clients", type: "Actif" },
   { code: "401", name: "Fournisseurs", type: "Passif" },
-  { code: "445", name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
-  { code: "4456", name: "Taxe déductible sur achats (TCA)", type: "Actif" },
+  { code: "405", name: "T.C.A. à payer", type: "Passif" },
+  { code: "178", name: "T.C.A à récupérer", type: "Actif" },
   { code: "512", name: "Banque", type: "Actif" },
   { code: "530", name: "Caisse", type: "Actif" },
   { code: "5112", name: "Chèques à encaisser", type: "Actif" },
@@ -157,20 +157,19 @@ const ASSET_CATEGORIES = [
 ];
 
 const TAX_SYSTEMS = {
-  iva: { label: "IVA", defaultRate: 16, description: "Impuesto al Valor Agregado (Mexique) — déductible sur les achats" },
-  tca: { label: "TCA", defaultRate: 10, description: "Taxe sur le Chiffre d'Affaires (Haïti) — taxe sur ventes/services, supportée par le consommateur final ; la taxe payée aux fournisseurs est déductible (art. 187)" },
+  tca: { label: "TCA", defaultRate: 10, description: "Taxe sur le Chiffre d'Affaires (Haïti) — taxe sur ventes/services, supportée par le consommateur final ; la taxe payée aux fournisseurs est déductible dans la limite de 90 % de la TCA collectée (DGI)" },
   aucune: { label: "Aucune taxe", defaultRate: 0, description: "Aucune taxe appliquée aux ventes" },
 };
 
 // Le taux des articles de démonstration suit TOUJOURS le régime fiscal par
-// défaut d'une nouvelle entreprise (TAX_SYSTEMS.tca), au lieu d'un nombre codé
+// défaut d'une nouvelle entreprise (TAX_SYSTEMS.aucune), au lieu d'un nombre codé
 // séparément — évite qu'un futur changement du régime par défaut désynchronise
 // silencieusement ces 3 articles, comme observé quand le régime par défaut était
 // passé de 20% (ancienne TVA) à 10% (TCA) sans que ces articles suivent.
 const DEFAULT_PRODUCTS = [
-  { id: 1, code: "P001", name: "Prestation de conseil (h)", price: 60, tva: TAX_SYSTEMS.tca.defaultRate, type: "service", account: "706" },
-  { id: 2, code: "P002", name: "Pack démarrage", price: 250, tva: TAX_SYSTEMS.tca.defaultRate, type: "service", account: "706" },
-  { id: 3, code: "M001", name: "Article standard", price: 25, tva: TAX_SYSTEMS.tca.defaultRate, type: "marchandise", account: "707", stock: 40, seuil: 10 },
+  { id: 1, code: "P001", name: "Prestation de conseil (h)", price: 60, tva: TAX_SYSTEMS.aucune.defaultRate, type: "service", account: "706" },
+  { id: 2, code: "P002", name: "Pack démarrage", price: 250, tva: TAX_SYSTEMS.aucune.defaultRate, type: "service", account: "706" },
+  { id: 3, code: "M001", name: "Article standard", price: 25, tva: TAX_SYSTEMS.aucune.defaultRate, type: "marchandise", account: "707", stock: 40, seuil: 10 },
 ];
 
 const DEFAULT_SUPPLIERS = [
@@ -194,9 +193,9 @@ const DEFAULT_SETTINGS = {
   fiscalYearStart: "01-01",
   emailReminders: true, // Rappels par email aux administrateurs (fin d'abonnement, factures en retard)
   requireAdminMfa: false, // Double authentification obligatoire pour les administrateurs de cette entreprise
-  taxSystem: "tca", // "iva" | "tca" | "aucune"
-  taxRate: TAX_SYSTEMS.tca.defaultRate,
-  taxAccount: "445",
+  taxSystem: "aucune", // "tca" | "aucune" — par défaut : aucune taxe
+  taxRate: TAX_SYSTEMS.aucune.defaultRate,
+  taxAccount: "405",
   taxDeductibleOnPurchases: true,
   lockDate: "", // Clôture d'exercice/période : aucune écriture datée ≤ cette date ne peut être créée, modifiée ou annulée
   nextInvoiceNumber: 1, // Compteur strictement croissant : garantit une numérotation de factures sans trous ni doublons
@@ -229,7 +228,6 @@ const CURRENCIES = {
   EUR: { label: "Euro (EUR)", locale: "fr-FR" },
   USD: { label: "Dollar américain (USD)", locale: "en-US" },
   HTG: { label: "Gourde haïtienne (HTG)", locale: "fr-HT" },
-  MXN: { label: "Peso mexicain (MXN)", locale: "es-MX" },
 };
 
 // Devise active pour le formatage — mise à jour en direct par App() selon les paramètres.

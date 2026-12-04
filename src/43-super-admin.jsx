@@ -658,7 +658,6 @@ function SuperAdminModule({ showToast }) {
                             className="border rounded px-2 py-1.5 text-sm" style={{ borderColor: "#DDD6C4" }}>
                             <option value="HTG">HTG</option>
                             <option value="USD">USD</option>
-                            <option value="MXN">MXN</option>
                           </select>
                           <input type="date" value={form.date} max={todayStr()} onChange={(e) => setForm({ ...form, date: e.target.value })}
                             className="border rounded px-2 py-1.5 text-sm" style={{ borderColor: "#DDD6C4" }} />
@@ -741,7 +740,6 @@ function SuperAdminModule({ showToast }) {
                   <option value="">Toutes</option>
                   <option value="HTG">HTG</option>
                   <option value="USD">USD</option>
-                  <option value="MXN">MXN</option>
                 </select>
               </div>
             </div>

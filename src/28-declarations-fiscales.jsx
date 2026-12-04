@@ -54,10 +54,10 @@ function DeclarationTCAPanel({ invoices, settings, defaultYear, defaultMonth, en
     const pre = `${y}-${String(m).padStart(2, "0")}`;
     const ca = invoices.filter((inv) => inv.date && inv.date.startsWith(pre) && inv.status !== "don" && inv.status !== "annulée").reduce((t, inv) => t + (Number(inv.totalHT) || 0), 0);
     const due = Math.max(0, ca) > 0 ? Math.max(Math.round(Math.max(0, ca - (pre === periodPrefix ? ABATTEMENT : 0)) * TAUX), pre === periodPrefix ? MINIMUM : 0) : 0;
-    const ded = Math.round((entries || []).filter((e) => e.date && e.date.startsWith(pre)).reduce((t, e) => t + (e.lines || []).reduce((t2, l) => t2 + (l.account === "4456" ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0) * 100) / 100;
+    const ded = Math.round((entries || []).filter((e) => e.date && e.date.startsWith(pre)).reduce((t, e) => t + (e.lines || []).reduce((t2, l) => t2 + (["178", "178"].includes(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0) * 100) / 100;
     return { due, ded };
   };
-  const datesAvecTaxe = (entries || []).filter((e) => (e.lines || []).some((l) => l.account === "4456") && e.date && e.date.slice(0, 7) < periodPrefix).map((e) => e.date.slice(0, 7)).sort();
+  const datesAvecTaxe = (entries || []).filter((e) => (e.lines || []).some((l) => ["178", "178"].includes(l.account)) && e.date && e.date.slice(0, 7) < periodPrefix).map((e) => e.date.slice(0, 7)).sort();
   let creditReporte = 0;
   if (datesAvecTaxe.length) {
     let [cy, cm] = datesAvecTaxe[0].split("-").map(Number);
@@ -147,7 +147,7 @@ function DeclarationTCAPanel({ invoices, settings, defaultYear, defaultMonth, en
         ["L2", "Abattement", "", fmt(ABATTEMENT)],
         ["L3", "Montant de la base imposable", "", fmt(baseImposable)],
         ["L4", MINIMUM > 0 ? `Montant de la TCA (minimum ${fmt(MINIMUM)} HTG)` : "Montant de la TCA", "10%", fmt(montantTCA)],
-        ["L5", "TCA déductible sur achats du mois (art. 187)", "", fmt(tcaDeductibleMois)],
+        ["L5", "TCA déductible sur achats du mois (limite 90 % de la TCA collectée)", "", fmt(tcaDeductibleMois)],
         ["L6", "Crédit de TCA reporté des mois précédents (art. 188)", "", fmt(creditReporte)],
         ["L7", "TCA nette due (L4 - L5 - L6)", "", fmt(tcaNette)],
         ["", "Crédit à reporter sur le mois suivant", "", fmt(creditAReporter)],
@@ -785,7 +785,7 @@ function VersementsAnnuelsPanel({ payslips, employees, purchases, suppliers, ent
   const parFour = {};
   (purchases || []).filter((p) => p.status !== "annulé" && p.date && p.date >= from && p.date <= to).forEach((p) => {
     const e = (entries || []).find((x) => x.id === p.id);
-    const debit = e && (e.lines || []).find((l) => Number(l.debit) > 0 && l.account !== "4456");
+    const debit = e && (e.lines || []).find((l) => Number(l.debit) > 0 && !["178", "178"].includes(l.account));
     const avecRet = Number(p.retenueSource) > 0;
     const nature = avecRet ? (p.retenueType === "licence" ? "Redevances (licences, marques, brevets)" : p.retenueType === "etranger" ? "Prestations payées hors d'Haïti" : "Honoraires et prestations de services") : versementNatureDuCompte(debit && debit.account);
     if (!nature) return;

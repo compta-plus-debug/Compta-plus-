@@ -26,8 +26,10 @@ const IE_COMPTES = {
   "370": { name: "Stock de marchandises", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "411": { name: "Clients", type: "Actif" },
-  "4456": { name: "Taxe déductible sur achats (TCA)", type: "Actif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "178": { name: "T.C.A à récupérer", type: "Actif" },
+  "4456": { name: "Taxe déductible (ancien code, écritures antérieures)", type: "Actif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "4458": { name: "Acompte d'impôt sur le revenu payé à l'importation (à imputer)", type: "Actif" },
   "6037": { name: "Coût des marchandises vendues", type: "Charge" },
   "624": { name: "Transports et frais d'expédition (exportation)", type: "Charge" },
@@ -296,7 +298,7 @@ function ImportExportModule({ impex, setImpex, entries, setEntries, accounts, se
     if (!verifDate(ff.date, "enregistrer ce frais")) return;
     const def = IE_FRAIS.find((x) => x[0] === ff.kind) || IE_FRAIS[0];
     const label = ff.label.trim() || def[1];
-    const compte = def[2] === "tca" ? "4456" : def[2] === "acompte" ? "4458" : compteApproche;
+    const compte = def[2] === "tca" ? "178" : def[2] === "acompte" ? "4458" : compteApproche;
     ieAjouterComptes(accounts, setAccounts, [compte, compteMode(ff.mode)]);
     const e = ecrire(ff.date, "Importation " + d.number + " — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: compteMode(ff.mode), debit: 0, credit: amount }], d.id);
     maj(d.id, (r) => ({ ...r, charges: [...(r.charges || []), { id: ieId(), kind: ff.kind, label, amount, date: ff.date, mode: ff.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
@@ -520,9 +522,9 @@ function ImportExportModule({ impex, setImpex, entries, setEntries, accounts, se
     const c = ieExpCalc(d);
     if (!(c.ht > 0)) { showToast("Ajoutez d'abord au moins un article avec un prix."); return; }
     if (!verifDate(d.date, "comptabiliser la facture")) return;
-    ieAjouterComptes(accounts, setAccounts, ["411", "707", ...(c.tca > 0 ? ["445"] : [])]);
+    ieAjouterComptes(accounts, setAccounts, ["411", "707", ...(c.tca > 0 ? ["405"] : [])]);
     const lines = [{ account: "411", debit: c.totalHTG, credit: 0 }, { account: "707", debit: 0, credit: c.ht }];
-    if (c.tca > 0) lines.push({ account: "445", debit: 0, credit: c.tca });
+    if (c.tca > 0) lines.push({ account: "405", debit: 0, credit: c.tca });
     const e = ecrire(d.date, "Exportation " + d.number + " — facture " + d.customer + " (" + ieUsd(c.totalUSD) + " à " + d.rate + ")", lines, d.id);
     maj(d.id, (r) => ({ ...r, invoiceEntryId: e.id, invoiceHTG: c.totalHTG, invoiceUSD: c.totalUSD }));
     showToast("Facture comptabilisée : " + fmt(c.totalHTG) + " à recevoir du client."); logAudit("Import-export", "Facture d'exportation comptabilisée", d.number + " — " + fmt(c.totalHTG));

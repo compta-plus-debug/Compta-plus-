@@ -49,7 +49,7 @@ function LandingPage({ onStart }) {
       </header>
 
       <section className="px-6 py-14 md:py-20 max-w-4xl mx-auto text-center">
-        <div className="text-xs uppercase tracking-widest mb-3" style={{ color: "#C9A24B" }}>Pensé pour Haïti et le Mexique</div>
+        <div className="text-xs uppercase tracking-widest mb-3" style={{ color: "#C9A24B" }}>Pensé pour Haïti</div>
         <h1 className="lp-display text-3xl md:text-5xl leading-tight mb-5">
           La comptabilité et la vente de votre entreprise, réunies dans une seule application
         </h1>
@@ -91,11 +91,6 @@ function LandingPage({ onStart }) {
                 <div className="lp-display text-2xl mb-1">{htgPrice.toLocaleString("fr-FR")} HTG<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
                 <p className="text-xs" style={{ color: "#A39C87" }}>≈ {usdStandard} USD ({tauxAffiche.toFixed(2)} HTG/USD) — MonCash, NatCash ou virement{noteProm("standard")}</p>
               </div>
-              <div className="text-center">
-                <div className="text-xs uppercase tracking-widest mb-1" style={{ color: "#C9A24B" }}>Mexique</div>
-                <div className="lp-display text-2xl mb-1">400 MXN<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
-                <p className="text-xs" style={{ color: "#8A8370" }}>Paiement par carte (Stripe)</p>
-              </div>
             </div>
             <button onClick={onStart} className="w-full mt-5 text-sm px-5 py-2 rounded" style={{ border: "1px solid #152238", color: "#152238" }}>Essayer gratuitement</button>
           </div>
@@ -110,11 +105,6 @@ function LandingPage({ onStart }) {
                 <div className="lp-display text-2xl mb-1">{htgPriceAssisted.toLocaleString("fr-FR")} HTG<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
                 <p className="text-xs" style={{ color: "#A39C87" }}>≈ {usdAssisted} USD ({tauxAffiche.toFixed(2)} HTG/USD) — MonCash, NatCash ou virement{noteProm("assisted")}</p>
               </div>
-              <div className="text-center">
-                <div className="text-xs uppercase tracking-widest mb-1" style={{ color: "#8B6FD9" }}>Mexique</div>
-                <div className="lp-display text-2xl mb-1">1 600 MXN<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
-                <p className="text-xs" style={{ color: "#8A8370" }}>Paiement par carte (Stripe)</p>
-              </div>
             </div>
             <button onClick={onStart} className="w-full mt-5 text-sm px-5 py-2 rounded text-white" style={{ background: "#5B3FA0" }}>Essayer gratuitement</button>
           </div>
@@ -128,11 +118,6 @@ function LandingPage({ onStart }) {
                 <div className="text-xs uppercase tracking-widest mb-1" style={{ color: "#4FAE93" }}>Haïti</div>
                 <div className="lp-display text-2xl mb-1">{htgPriceGroup.toLocaleString("fr-FR")} HTG<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
                 <p className="text-xs" style={{ color: "#A39C87" }}>≈ {usdGroup} USD ({tauxAffiche.toFixed(2)} HTG/USD) — MonCash, NatCash ou virement{noteProm("group")}</p>
-              </div>
-              <div className="text-center">
-                <div className="text-xs uppercase tracking-widest mb-1" style={{ color: "#4FAE93" }}>Mexique</div>
-                <div className="lp-display text-2xl mb-1">7 000 MXN<span className="text-sm font-normal" style={{ color: "#A39C87" }}> / mois</span></div>
-                <p className="text-xs" style={{ color: "#8A8370" }}>Paiement par carte (Stripe)</p>
               </div>
             </div>
             <button onClick={onStart} className="w-full mt-5 text-sm px-5 py-2 rounded text-white" style={{ background: "#0F6B5C" }}>Essayer gratuitement</button>

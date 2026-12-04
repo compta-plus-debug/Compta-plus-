@@ -41,7 +41,6 @@ const PAYMENT_METHODS = [
   { id: "moncash", label: "MonCash" },
   { id: "natcash", label: "NatCash" },
   { id: "virement", label: "Virement bancaire" },
-  { id: "stripe", label: "Stripe" },
   { id: "autre", label: "Autre" },
 ];
 

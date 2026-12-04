@@ -172,6 +172,16 @@ function AdminModule({
     taxAccount: settings.taxAccount,
     taxDeductibleOnPurchases: settings.taxDeductibleOnPurchases,
   });
+  // Les paramètres arrivent du serveur après l'affichage : le formulaire doit suivre
+  // les valeurs réelles (et migrées), sinon il affiche et réenregistre l'ancien régime.
+  useEffect(() => {
+    setTaxForm({
+      taxSystem: settings.taxSystem,
+      taxRate: settings.taxRate,
+      taxAccount: settings.taxAccount,
+      taxDeductibleOnPurchases: settings.taxDeductibleOnPurchases,
+    });
+  }, [settings.taxSystem, settings.taxRate, settings.taxAccount, settings.taxDeductibleOnPurchases]);
   const [newUser, setNewUser] = useState({ email: "", role: "Éditeur", assistedSupervisor: false, accountant: false });
   const [lastInviteLink, setLastInviteLink] = useState(null);
   const [lockDate, setLockDate] = useState(settings.lockDate || "");
@@ -1037,11 +1047,9 @@ function AdminModule({
                   const sys = e.target.value;
                   setTaxForm({ ...taxForm, taxSystem: sys, taxRate: TAX_SYSTEMS[sys].defaultRate });
                   if (sys === "tca" && currency === "EUR") setCurrency("HTG");
-                  if (sys === "iva" && currency === "EUR") setCurrency("MXN");
                 }}
                 className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
-                <option value="iva">IVA — Impuesto al Valor Agregado (Mexique, déductible sur achats)</option>
-                <option value="tca">TCA — Taxe sur le Chiffre d'Affaires (Haïti, 10 %, non déductible)</option>
+                <option value="tca">TCA — Taxe sur le Chiffre d'Affaires (Haïti, 10 %, déductible à 90 % de la TCA collectée)</option>
                 <option value="aucune">Aucune taxe</option>
               </select>
               <p className="text-xs mt-1" style={{ color: "#A39C87" }}>{TAX_SYSTEMS[taxForm.taxSystem]?.description}</p>
@@ -1059,17 +1067,10 @@ function AdminModule({
                     <label className="text-xs" style={{ color: "#8A8370" }}>Compte de taxe collectée</label>
                     <select value={taxForm.taxAccount} onChange={(e) => setTaxForm({ ...taxForm, taxAccount: e.target.value })}
                       className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
-                      {accounts.filter((a) => a.type === "Passif").map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
+                      {accounts.filter((a) => a.type === "Passif" && (a.code !== "445" || a.code === taxForm.taxAccount)).map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
                     </select>
                   </div>
                 </div>
-                {taxForm.taxSystem === "iva" && (
-                  <label className="flex items-center gap-2 text-xs mb-4" style={{ color: "#8A8370" }}>
-                    <input type="checkbox" checked={taxForm.taxDeductibleOnPurchases}
-                      onChange={(e) => setTaxForm({ ...taxForm, taxDeductibleOnPurchases: e.target.checked })} />
-                    IVA déductible sur les achats (mécanisme de crédit de taxe)
-                  </label>
-                )}
               </>
             )}
 

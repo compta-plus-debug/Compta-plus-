@@ -22,7 +22,8 @@ const IM_DEPENSES = [["entretien", "Entretien et réparations", "6152"], ["taxes
 const IM_COMPTES = {
   "411": { name: "Clients (locataires)", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "165": { name: "Dépôts et cautionnements reçus", type: "Passif" },
   "706": { name: "Loyers", type: "Produit" },
   "708": { name: "Charges locatives refacturées et produits annexes", type: "Produit" },
@@ -331,8 +332,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     const tca = tcaOn ? imR2(ht * tcaRate / 100) : 0;
     const total = imR2(ht + tca);
     const number = numero("LY", loyers, today);
-    imAjouterComptes(accounts, setAccounts, ["411", "706", ...(charges > 0 ? ["708"] : []), ...(tca > 0 ? ["445"] : [])]);
-    const e = ecrire(today, "Loyer " + number + " (" + imPeriode(periode) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "445", debit: 0, credit: tca }], number);
+    imAjouterComptes(accounts, setAccounts, ["411", "706", ...(charges > 0 ? ["708"] : []), ...(tca > 0 ? ["405"] : [])]);
+    const e = ecrire(today, "Loyer " + number + " (" + imPeriode(periode) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "405", debit: 0, credit: tca }], number);
     const id = imId();
     const r = { type: "rent", id, number, date: today, period: periode, dueDate: echeanceDe(periode, bail.dueDay), leaseId: bail.id, propertyId: bail.propertyId, tenantId: bail.tenantId, rent, charges, ht, tcaRate: tca > 0 ? tcaRate : 0, tca, total, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" };
     ajouter(r);
@@ -358,9 +359,9 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
       const tca = tcaOn ? imR2(ht * tcaRate / 100) : 0;
       const total = imR2(ht + tca);
       const number = "LY-" + today.slice(0, 4) + "-" + String(base + nouveaux.length + 1).padStart(4, "0");
-      if (charges > 0) codes.push("708"); if (tca > 0) codes.push("445");
+      if (charges > 0) codes.push("708"); if (tca > 0) codes.push("405");
       const eid = uid();
-      ecritures.push({ id: eid, date: today, createdAt: new Date().toISOString(), label: "Loyer " + number + " (" + imPeriode(genP) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), lines: [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "445", debit: 0, credit: tca }].filter((l) => l.debit > 0 || l.credit > 0), kind: "immo", dossierId: number });
+      ecritures.push({ id: eid, date: today, createdAt: new Date().toISOString(), label: "Loyer " + number + " (" + imPeriode(genP) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), lines: [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "405", debit: 0, credit: tca }].filter((l) => l.debit > 0 || l.credit > 0), kind: "immo", dossierId: number });
       nouveaux.push({ type: "rent", id: imId(), number, date: today, period: genP, dueDate: echeanceDe(genP, bail.dueDay), leaseId: bail.id, propertyId: bail.propertyId, tenantId: bail.tenantId, rent, charges, ht, tcaRate: tca > 0 ? tcaRate : 0, tca, total, entryId: eid, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" });
     });
     if (!nouveaux.length) { showToast("Les loyers à émettre sont à zéro."); return; }

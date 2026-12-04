@@ -1126,7 +1126,7 @@ function CentreDeGestionModule({ showToast, currentUserEmail, isPlatformAdmin })
             </div>
 
             <div className="bg-white rounded-lg p-4 mb-4" style={{ border: "1px solid #E4DFD1" }}>
-              <div className="text-xs mb-2" style={{ color: "#A39C87" }}>Revenu encaissé par mois (HTG/MXN confondus, paiements réels)</div>
+              <div className="text-xs mb-2" style={{ color: "#A39C87" }}>Revenu encaissé par mois (paiements réels)</div>
               <SimpleGroupedBarChart data={revenuePerMonth} xKey="label" series={[{ key: "montant", name: "Revenu encaissé", color: "#0F6B5C" }]} />
             </div>
 

@@ -90,7 +90,7 @@ function EcolesRemises({ ecole, setEcole, year, students, fees, charges, canEdit
     });
     if (total4111 > 0) {
       const lines = [{ account: "709", debit: ecR2(total4111 - tva), credit: 0 }];
-      if (tva > 0) lines.push({ account: "445", debit: tva, credit: 0 });
+      if (tva > 0) lines.push({ account: "405", debit: tva, credit: 0 });
       lines.push({ account: "4111", debit: 0, credit: total4111 });
       if (typeof setAccounts === "function" && !accounts.some((a) => a.code === "709")) setAccounts((prev) => (prev.some((a) => a.code === "709") ? prev : [...prev, EC_COMPTE_REMISE]));
       setEntries((prev) => [...prev, { id: uid(), date: todayStr(), createdAt: new Date().toISOString(), label: (V.slug === "ecole" ? "Remise scolaire « " : "Remise « ") + d.label + " » — " + stuName(d.studentId), lines, kind: "ecole" }]);

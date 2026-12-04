@@ -26,7 +26,8 @@ const IN_ETATS_CMD = [["devis", "Devis"], ["confirmee", "Confirmée"], ["enprod"
 const IN_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
   "601": { name: "Achats de matières premières", type: "Charge" },
   "602": { name: "Achats d'emballages et fournitures", type: "Charge" },
@@ -567,9 +568,9 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     const cmd = orderId ? cmds.find((c) => c.id === orderId) : null;
     const recup = cmd ? Math.min(acomptesDispo(cmd), ttc) : 0;
     const net = inR2(ttc - recup);
-    inAjouterComptes(accounts, setAccounts, ["411", "701", ...(tca > 0 ? ["445"] : []), ...(recup > 0 ? ["4191"] : [])]);
+    inAjouterComptes(accounts, setAccounts, ["411", "701", ...(tca > 0 ? ["405"] : []), ...(recup > 0 ? ["4191"] : [])]);
     const number = numero("FA", facts, date);
-    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "701", debit: 0, credit: ht }, { account: "445", debit: 0, credit: tca }], clientId || "passage");
+    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "701", debit: 0, credit: ht }, { account: "405", debit: 0, credit: tca }], clientId || "passage");
     const f = { type: "fact", id: inId(), number, date, dueDate: date, clientId: clientId || "", orderId: orderId || "", lines: lines.map((l) => ({ id: inId(), label: l.label, productId: l.productId || "", service: !!l.service, perte: !!l.perte, motif: l.motif || "", motifTxt: l.motifTxt || "", unit: l.unit || "", qty: l.qty, pu: l.pu })), ht, tcaRate, tca, ttc, recup, net, entryId: e.id, payments: [], status: "emise", by: currentUserEmail || "" };
     if (payNow && net > 0) {
       const cpt = compteMode(payMode === "banque" ? "banque" : "caisse");

@@ -235,7 +235,7 @@ function posBuildImport(tickets, ctx) {
       lines: [
         { account: payAcc, debit: total, credit: 0 },
         { account: opts.revenueAccount || "707", debit: 0, credit: ht },
-        ...(tax > 0 ? [{ account: (settings && settings.taxAccount) || "445", debit: 0, credit: tax }] : []),
+        ...(tax > 0 ? [{ account: (settings && settings.taxAccount) || "405", debit: 0, credit: tax }] : []),
       ],
     });
     out.invoices.push({

@@ -806,7 +806,7 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
   };
 
   // ───────── Documents imprimables ─────────
-  const ogDevise = (n) => { const p = Math.floor(n) > 1; return ({ HTG: p ? "gourdes" : "gourde", USD: p ? "dollars" : "dollar", EUR: p ? "euros" : "euro", MXN: p ? "pesos" : "peso" })[CURRENT_CURRENCY] || ""; };
+  const ogDevise = (n) => { const p = Math.floor(n) > 1; return ({ HTG: p ? "gourdes" : "gourde", USD: p ? "dollars" : "dollar", EUR: p ? "euros" : "euro" })[CURRENT_CURRENCY] || ""; };
   const entete = (titre) => (
     <div style={{ textAlign: "center", marginBottom: 12 }}>
       {settings.companyLogo && <img src={settings.companyLogo} alt="" style={{ width: 60, height: 60, objectFit: "contain", margin: "0 auto 6px", display: "block" }} />}

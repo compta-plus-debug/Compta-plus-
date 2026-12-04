@@ -24,7 +24,8 @@ const HO_COMPTES = {
   "7077": { name: "Services annexes de l'hôtel", type: "Produit" },
   "7078": { name: "Indemnités d'annulation conservées", type: "Produit" },
   "4476": { name: "Taxe de séjour à reverser", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
 };
 const HO_MODES = [["especes", "Espèces"], ["banque", "Banque / carte"]];
 const HO_MENAGE = [["propre", "Propre"], ["sale", "À nettoyer"], ["maintenance", "Hors service"]];
@@ -331,7 +332,7 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
     const credits = [{ account: "7076", debit: 0, credit: t.heberg }];
     if (t.services > 0) credits.push({ account: "7077", debit: 0, credit: t.services });
     if (t.sejour > 0) credits.push({ account: "4476", debit: 0, credit: t.sejour });
-    if (t.tca > 0) credits.push({ account: "445", debit: 0, credit: t.tca });
+    if (t.tca > 0) credits.push({ account: "405", debit: 0, credit: t.tca });
     const debits = {};
     pays.forEach((p) => { const c = compteMode(p.mode); debits[c] = hoR2((debits[c] || 0) + p.amount); });
     if (ac > 0) debits["4191"] = ac;

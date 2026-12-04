@@ -26,7 +26,8 @@ const AG_ETATS_CMD = [["devis", "Devis"], ["confirmee", "Confirmée"], ["enprod"
 const AG_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
   "6021": { name: "Achats d'intrants agricoles (semences, engrais, aliments, produits vétérinaires)", type: "Charge" },
   "6022": { name: "Achats d'animaux d'élevage (poussins, alevins, reproducteurs)", type: "Charge" },
@@ -634,9 +635,9 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     const cmd = orderId ? cmds.find((c) => c.id === orderId) : null;
     const recup = cmd ? Math.min(acomptesDispo(cmd), ttc) : 0;
     const net = agR2(ttc - recup);
-    agAjouterComptes(accounts, setAccounts, ["411", "7012", ...(tca > 0 ? ["445"] : []), ...(recup > 0 ? ["4191"] : [])]);
+    agAjouterComptes(accounts, setAccounts, ["411", "7012", ...(tca > 0 ? ["405"] : []), ...(recup > 0 ? ["4191"] : [])]);
     const number = numero("FA", facts, date);
-    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "7012", debit: 0, credit: ht }, { account: "445", debit: 0, credit: tca }], clientId || "passage");
+    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "7012", debit: 0, credit: ht }, { account: "405", debit: 0, credit: tca }], clientId || "passage");
     const f = { type: "fact", id: agId(), number, date, dueDate: date, clientId: clientId || "", orderId: orderId || "", lines: lines.map((l) => ({ id: agId(), label: l.label, productId: l.productId || "", bandeId: l.bandeId || "", animalId: l.animalId || "", service: !!l.service, perte: !!l.perte, motif: l.motif || "", motifTxt: l.motifTxt || "", unit: l.unit || "", qty: l.qty, pu: l.pu })), ht, tcaRate, tca, ttc, recup, net, entryId: e.id, payments: [], status: "emise", by: currentUserEmail || "" };
     if (payNow && net > 0) {
       const cpt = compteMode(payMode === "banque" ? "banque" : "caisse");

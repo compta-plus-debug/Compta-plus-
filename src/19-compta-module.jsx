@@ -213,7 +213,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       lines: [
         { account: payAccount, debit: total, credit: 0 },
         ...Object.entries(byAccount).map(([acc, amount]) => ({ account: acc, debit: 0, credit: Math.round(amount * 100) / 100 })),
-        ...(tax > 0 ? [{ account: settings.taxAccount, debit: 0, credit: tax }] : []),
+        ...(tax > 0 ? [{ account: settings.taxAccount || "405", debit: 0, credit: tax }] : []),
       ],
     };
     // Corrige l'arrondi éventuel sur la 1re ligne de produit pour garantir l'équilibre exact.

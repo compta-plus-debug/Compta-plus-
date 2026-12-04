@@ -29,7 +29,8 @@ const BT_COMPTES = {
   "4117": { name: "Clients — retenues de garantie", type: "Actif" },
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "706": { name: "Travaux et prestations de services", type: "Produit" },
   "601": { name: "Achats de matériaux de chantier", type: "Charge" },
   "661": { name: "Main-d'œuvre de chantier", type: "Charge" },
@@ -1193,8 +1194,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (!verifDate(today, "émettre cette situation")) return;
     const number = numero("DC", sits, today);
     const n = sits.filter((x) => x.siteId === site.id).reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
-    btAjouterComptes(accounts, setAccounts, ["411", "706", ...(c.retenue > 0 ? ["4117"] : []), ...(c.recup > 0 ? ["4191"] : []), ...(c.tca > 0 ? ["445"] : [])]);
-    const e = ecrire(today, "Situation n° " + n + " " + number + " — " + site.name + " (" + nomClient(site.clientId) + ")", [{ account: "411", debit: c.net, credit: 0 }, { account: "4117", debit: c.retenue, credit: 0 }, { account: "4191", debit: c.recup, credit: 0 }, { account: "706", debit: 0, credit: c.ht }, { account: "445", debit: 0, credit: c.tca }], number);
+    btAjouterComptes(accounts, setAccounts, ["411", "706", ...(c.retenue > 0 ? ["4117"] : []), ...(c.recup > 0 ? ["4191"] : []), ...(c.tca > 0 ? ["405"] : [])]);
+    const e = ecrire(today, "Situation n° " + n + " " + number + " — " + site.name + " (" + nomClient(site.clientId) + ")", [{ account: "411", debit: c.net, credit: 0 }, { account: "4117", debit: c.retenue, credit: 0 }, { account: "4191", debit: c.recup, credit: 0 }, { account: "706", debit: 0, credit: c.ht }, { account: "405", debit: 0, credit: c.tca }], number);
     const id = btId();
     const lignes = site.lines.map((l) => ({ id: l.id, label: l.label, unit: l.unit, qty: l.qty, pu: l.pu, prevQty: prevQty(site, l), cumQty: cum[l.id], montant: btR2(cum[l.id] * l.pu) }));
     ajouter({ type: "sit", id, number, n, date: today, siteId: site.id, clientId: site.clientId, cum, lignes, marche: btMarche(site), cumHt: c.cumHt, prevHt: c.prevHt, ht: c.ht, tcaRate: c.tca > 0 ? tcaRate : 0, tca: c.tca, ttc: c.ttc, retPct: Number(site.retPct) || 0, retenue: c.retenue, recup: c.recup, net: c.net, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" });

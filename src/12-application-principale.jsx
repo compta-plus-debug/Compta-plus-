@@ -187,7 +187,8 @@ function App() {
       ]),
       { code: "6811", name: "Dotations aux amortissements des immobilisations", type: "Charge" },
       { code: "404", name: "Fournisseurs d'immobilisations", type: "Passif" },
-      { code: "4456", name: "Taxe déductible sur achats (TCA)", type: "Actif" },
+      { code: "405", name: "T.C.A. à payer", type: "Passif" },
+      { code: "178", name: "T.C.A à récupérer", type: "Actif" },
       { code: "431", name: "Charges sociales et fiscales à payer", type: "Passif" },
       { code: "4081", name: "Fournisseurs — Factures non parvenues", type: "Passif" },
       { code: "4181", name: "Clients — Factures à établir", type: "Actif" },
@@ -198,7 +199,16 @@ function App() {
       { code: "6815", name: "Dotations aux provisions pour risques", type: "Charge" },
       { code: "7815", name: "Reprises sur provisions pour risques", type: "Produit" },
     ].filter((a) => !accounts.some((existing) => existing.code === a.code));
-    if (missing.length > 0) setAccounts((prev) => [...prev, ...missing]);
+    // Anciens codes TCA (IVA/TCA) : le 445 et le 4456 restent dans le plan pour les
+    // écritures déjà passées, mais sont renommés « ancien code » (aucune écriture modifiée).
+    const legacyNames = { "445": "Taxe collectée — ancien code (écritures antérieures)", "4456": "Taxe déductible — ancien code (écritures antérieures)" };
+    const legacyToRename = accounts.some((a) => legacyNames[a.code] && a.name !== legacyNames[a.code]);
+    if (missing.length > 0 || legacyToRename) {
+      setAccounts((prev) => [
+        ...prev.map((a) => (legacyNames[a.code] ? { ...a, name: legacyNames[a.code] } : a)),
+        ...missing,
+      ]);
+    }
   }, [loaded]);
   // Suit, catégorie par catégorie, si le CHARGEMENT initial a vraiment réussi. Tant
   // qu'une catégorie n'est pas confirmée chargée, sa sauvegarde automatique reste
@@ -965,11 +975,16 @@ function App() {
               const { v, data, reset: loadReset } = unwrapVersioned(JSON.parse(res.value));
               knownResetRef.current[category] = loadReset || null;
               resetAtLoad[category] = loadReset || null;
-              // Migration douce : le régime "tva" (français) a été retiré au profit de
-              // "iva" (Mexique) — une entreprise qui l'avait choisi avant ce changement
-              // passe automatiquement sur "iva" en conservant son taux déjà configuré,
-              // plutôt que de se retrouver avec un régime fiscal invalide au chargement.
-              const migratedData = (category === "settings" && data && data.taxSystem === "tva") ? { ...data, taxSystem: "iva" } : data;
+              // Migration : les régimes IVA/TVA ne sont plus proposés ; ils passent sur « aucune taxe ».
+              // Le compte de taxe collectée passe du 445 au 405 (T.C.A. à payer, Plan comptable national).
+              const migreParametres = (d) => {
+                if (!d) return d;
+                let r = d;
+                if (r.taxSystem === "tva" || r.taxSystem === "iva") r = { ...r, taxSystem: "aucune" };
+                if (r.taxAccount === "445") r = { ...r, taxAccount: "405" };
+                return r;
+              };
+              const migratedData = category === "settings" ? migreParametres(data) : data;
               settersByCategory[category](migratedData);
               serverSnapshotRef.current[category] = migratedData;
               knownVersionRef.current[category] = v;
@@ -2252,10 +2267,6 @@ function App() {
             <button onClick={() => setUnavailablePayment("NatCash")}
               className="w-full py-2.5 rounded text-sm mb-2 flex items-center justify-center gap-2" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }}>
               <Smartphone size={15} /> Payer avec NatCash
-            </button>
-            <button onClick={() => setUnavailablePayment("Le paiement par carte bancaire (Stripe)")}
-              className="w-full py-2.5 rounded text-sm flex items-center justify-center gap-2" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }}>
-              <CreditCard size={15} /> Payer par carte bancaire (Mexique)
             </button>
           </div>
         </div>

@@ -21,7 +21,7 @@ function Card({ label, value, accent }) {
 // d'un comptable en cas de doute avant de s'y fier pour une échéance réelle.
 function FiscalDeadlinesCard({ setActive, taxSystem, planTier }) {
   // Ces échéances (TCA, Impôt sur le Revenu Haïti) ne concernent que les
-  // entreprises sous le régime TCA — pas IVA (Mexique), ni "aucune" taxe — et,
+  // entreprises sous le régime TCA — ni "aucune" taxe — et,
   // depuis ce chantier, sont réservées au forfait Assisté.
   if (taxSystem !== "tca" || planTier !== "assisted") return null;
   const now = new Date();

@@ -22,7 +22,8 @@ const TR_DEPENSES = [["carburant", "Carburant", "6053"], ["entretien", "Entretie
 const TR_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "706": { name: "Prestations de services", type: "Produit" },
   "6053": { name: "Carburant et lubrifiants", type: "Charge" },
   "6242": { name: "Entretien et réparations du matériel de transport", type: "Charge" },
@@ -311,8 +312,8 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
     const tca = tcaOn ? trR2(ht * tcaRate / 100) : 0;
     const total = trR2(ht + tca);
     const number = numero("FT", invoices, today);
-    trAjouterComptes(accounts, setAccounts, ["411", "706", ...(tca > 0 ? ["445"] : [])]);
-    const e = ecrire(today, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: ht }, ...(tca > 0 ? [{ account: "445", debit: 0, credit: tca }] : [])], number);
+    trAjouterComptes(accounts, setAccounts, ["411", "706", ...(tca > 0 ? ["405"] : [])]);
+    const e = ecrire(today, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: ht }, ...(tca > 0 ? [{ account: "405", debit: 0, credit: tca }] : [])], number);
     const id = trId();
     const inv = { type: "invoice", id, number, date: today, clientId, tripIds: liste.map((t) => t.id), lines: liste.map((t) => ({ id: trId(), tripId: t.id, label: t.number + " — " + t.from + " → " + t.to + " (" + nomVeh(t.vehicleId) + ")", amount: t.price })), ht, tcaRate, tca, total, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" };
     setTransport((prev) => [...(prev || []).map((r) => (liste.some((t) => t.id === r.id) ? { ...r, invoiceId: id } : r)), inv]);

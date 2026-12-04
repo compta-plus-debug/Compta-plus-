@@ -275,14 +275,14 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
     const buildPurchaseEntry = () => (retenueSource > 0
       ? { date: form.date, createdAt: new Date().toISOString(), label, lines: [
           { account: effAccount, debit: amountHT, credit: 0 },
-          ...(tcaNum > 0 ? [{ account: "4456", debit: tcaNum, credit: 0 }] : []),
+          ...(tcaNum > 0 ? [{ account: "178", debit: tcaNum, credit: 0 }] : []),
           { account: payAccount, debit: 0, credit: amountTotal },
           { account: "431", debit: 0, credit: retenueSource },
         ] }
       : tcaNum > 0
       ? { date: form.date, createdAt: new Date().toISOString(), label, lines: [
           { account: effAccount, debit: amountHT, credit: 0 },
-          { account: "4456", debit: tcaNum, credit: 0 },
+          { account: "178", debit: tcaNum, credit: 0 },
           { account: payAccount, debit: 0, credit: amountTotal },
         ] }
       : simpleEntry(form.date, label, effAccount, payAccount, Number(form.amount)));

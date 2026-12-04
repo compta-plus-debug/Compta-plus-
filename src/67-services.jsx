@@ -43,7 +43,8 @@ const SV_LIB_DEP = {
 const SV_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
-  "445": { name: "Taxe collectée sur ventes (IVA/TCA)", type: "Passif" },
+  "405": { name: "T.C.A. à payer", type: "Passif" },
+  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
   "706": { name: "Prestations de services", type: "Produit" },
   "601": { name: "Fournitures et produits consommables", type: "Charge" },
   "611": { name: "Sous-traitance générale", type: "Charge" },
@@ -277,9 +278,9 @@ function ServicesModule({ suppliers, services, setServices, entries, setEntries,
     if (base.contratId && lignesAJour("vente").some((v) => v.contratId === base.contratId && v.periode === base.periode && v.status !== "annulé")) { showToast("Ce mois est déjà facturé pour ce contrat."); return null; }
     const mode = ["caisse", "banque", "credit"].includes(base.mode) ? base.mode : "caisse";
     const cpt = compteMode(mode);
-    svAjouterComptes(accounts, setAccounts, [cpt, "706", ...(t.tca > 0 ? ["445"] : [])]);
+    svAjouterComptes(accounts, setAccounts, [cpt, "706", ...(t.tca > 0 ? ["405"] : [])]);
     const id = svId(), number = numero(lignesAJour("vente"), base.date);
-    const e = ecrire(base.date, "Prestations — " + (base.clientId ? ((clients.find((c) => c.id === base.clientId) || {}).name || "client") : (base.clientName || "client de passage")) + " (facture " + number + ")", [{ account: cpt, debit: t.total, credit: 0 }, { account: "706", debit: 0, credit: t.ht }, { account: "445", debit: 0, credit: t.tca }], id);
+    const e = ecrire(base.date, "Prestations — " + (base.clientId ? ((clients.find((c) => c.id === base.clientId) || {}).name || "client") : (base.clientName || "client de passage")) + " (facture " + number + ")", [{ account: cpt, debit: t.total, credit: 0 }, { account: "706", debit: 0, credit: t.ht }, { account: "405", debit: 0, credit: t.tca }], id);
     ajouter({ type: "vente", id, number, date: base.date, clientId: base.clientId || "", clientName: base.clientId ? "" : String(base.clientName || "").trim(), interv: String(base.interv || "").trim(), lines, ht: t.ht, tca: t.tca, tcaRate, total: t.total, mode, settlements: [], entryId: e.id, contratId: base.contratId || "", periode: base.periode || "", status: "valide", by: currentUserEmail || "" });
     logAudit("Services et prestations", "Facture", number + " — " + svM(t.total));
     return { id, number, total: t.total };

@@ -84,7 +84,7 @@ function ecReconnaitre(charges, upTo) {
   if (creance > 0) lines.push({ account: "4111", debit: creance, credit: 0 });
   if (avance > 0) lines.push({ account: "487", debit: avance, credit: 0 });
   Object.keys(prod).sort().forEach((k) => { if (prod[k] > 0) lines.push({ account: k, debit: 0, credit: prod[k] }); });
-  if (tva > 0) lines.push({ account: "445", debit: 0, credit: tva });
+  if (tva > 0) lines.push({ account: "405", debit: 0, credit: tva });
   const ids = new Set(due.map((c) => c.id));
   return { lines, ids, count: due.length, total: ecR2(creance + avance) };
 }

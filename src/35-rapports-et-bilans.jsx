@@ -316,7 +316,7 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
   const exportJournalCSV = () => {
     // Export générique du journal, sans référence à une administration fiscale
     // précise — utile pour un import dans un tableur ou un autre logiciel, en
-    // attendant les formats réellement conformes DGI (Haïti) / SAT (Mexique)
+    // attendant les formats réellement conformes DGI (Haïti)
     // prévus en v2.0 (voir note dans l'interface).
     const cols = ["Date", "Compte", "Libellé du compte", "Libellé de l'écriture", "Débit", "Crédit"];
     const rows = [cols.join(",")];
@@ -910,7 +910,7 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
               Télécharger (.csv)
             </button>
             <p className="text-xs mt-3 pt-3" style={{ color: "#A39C87", borderTop: "1px dashed #EEE9DA" }}>
-              Formats conformes aux administrations fiscales d'Haïti (DGI) et du Mexique (SAT — Catálogo de Cuentas, Balanza de Comprobación, Pólizas) prévus pour la version 2.0.
+              Formats conformes aux exigences de la DGI (Haïti) prévus pour la version 2.0.
             </p>
           </div>
           <div className="bg-white rounded-lg p-5" style={{ border: "1px solid #E4DFD1", minWidth: 0 }}>

@@ -617,7 +617,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
           ? [{ account: partialAcc, debit: partialAmt, credit: 0 }, { account: payAccount, debit: total - partialAmt, credit: 0 }]
           : [{ account: payAccount, debit: total, credit: 0 }]),
         ...Object.entries(byAccount).map(([acc, amount]) => ({ account: acc, debit: 0, credit: amount })),
-        ...(totalTax > 0 ? [{ account: settings.taxAccount, debit: 0, credit: totalTax }] : []),
+        ...(totalTax > 0 ? [{ account: settings.taxAccount || "405", debit: 0, credit: totalTax }] : []),
       ],
     };
     // Sortie de stock au coût moyen pondéré — uniquement si l'entreprise a choisi la
