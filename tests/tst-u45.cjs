@@ -70,7 +70,7 @@ await p.waitForTimeout(1600);
  await g(p,'sv-ligne-libelle').first().fill('Formation');await g(p,'sv-ligne-pu').first().fill('1000');await g(p,'sv-ligne-qte').first().fill('1');await p.waitForTimeout(200);
  ok('avec taxe 10 % : total 1 100',/1[\s  ]?100/.test(await g(p,'sv-vente-total').innerText()),await g(p,'sv-vente-total').innerText());
  await g(p,'sv-vente-enregistrer').click();await p.waitForTimeout(450);
- ok('écriture avec taxe : 706 crédit 1000 et 445 crédit 100',(await cat(p,'entries')).some(e=>(e.lines||[]).some(l=>l.account==='706'&&l.credit===1000)&&(e.lines||[]).some(l=>l.account==='445'&&l.credit===100)));
+ ok('écriture avec taxe : 706 crédit 1000 et 405 crédit 100',(await cat(p,'entries')).some(e=>(e.lines||[]).some(l=>l.account==='706'&&l.credit===1000)&&(e.lines||[]).some(l=>l.account==='405'&&l.credit===100)));
  await g(p,'sv-apercu-fermer').click();await p.waitForTimeout(300);
  // annulation d'une facture comptant → écriture inverse
  const rowsV=g(p,'sv-vente-annuler');const nAvant=(await cat(p,'entries')).length;

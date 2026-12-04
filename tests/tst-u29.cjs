@@ -116,7 +116,7 @@ const ouvrir=async(p)=>{await p.getByText('Hôtellerie',{exact:true}).last().cli
   const ents=await p.evaluate(()=>window.__srv.getCat('entries')||[]);const e=ents.find(x=>/Séjour RS/.test(x.label));
   const Σ=(f)=>Math.round(e.lines.reduce((s,l)=>s+(f(l)||0),0)*100)/100;
   ok('écriture équilibrée 5 260',e&&Σ(l=>l.debit)===5260&&Σ(l=>l.credit)===5260,e);
-  ok('comptes 7076 4000, 7077 600, 4476 200, 445 460, 4191 débit 1000',e.lines.some(l=>l.account==='7076'&&l.credit===4000)&&e.lines.some(l=>l.account==='7077'&&l.credit===600)&&e.lines.some(l=>l.account==='4476'&&l.credit===200)&&e.lines.some(l=>l.account==='445'&&l.credit===460)&&e.lines.some(l=>l.account==='4191'&&l.debit===1000)&&e.lines.some(l=>l.account==='512'&&l.debit===260),e.lines);
+  ok('comptes 7076 4000, 7077 600, 4476 200, 405 460, 4191 débit 1000',e.lines.some(l=>l.account==='7076'&&l.credit===4000)&&e.lines.some(l=>l.account==='7077'&&l.credit===600)&&e.lines.some(l=>l.account==='4476'&&l.credit===200)&&e.lines.some(l=>l.account==='405'&&l.credit===460)&&e.lines.some(l=>l.account==='4191'&&l.debit===1000)&&e.lines.some(l=>l.account==='512'&&l.debit===260),e.lines);
   ok('feuille de facture ouverte',(await g(p,'hotel-facture-feuille').count())>=1);
   await g(p,'hotel-format').click();await p.waitForTimeout(200);ok('format ticket',(await g(p,'hotel-ticket-feuille').count())>=1);
   await g(p,'hotel-apercu-fermer').click();await p.waitForTimeout(200);

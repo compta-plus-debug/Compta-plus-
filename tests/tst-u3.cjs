@@ -21,7 +21,7 @@ const pageInit=()=>{try{sessionStorage.clear()}catch(e){}};
  const pu=(st.pu||[])[0]||{};const e=(st.en||[]).find(x=>x.id===pu.id)||{};
  ok('achat : TTC 1 100, HT 1 000, TCA 100, facture F-114',pu.amount===1100&&pu.amountHT===1000&&pu.tcaDeductible===100&&pu.supplierInvoiceNo==='F-114',pu);
  const l=e.lines||[];
- ok('écriture équilibrée : charge 1 000 + 4456 100 = crédit 1 100',l.length===3&&l.some(x=>x.account==='4456'&&x.debit===100)&&l.reduce((s,x)=>s+x.debit,0)===l.reduce((s,x)=>s+x.credit,0)&&l.some(x=>x.credit===1100),l);
+ ok('écriture équilibrée : charge 1 000 + 178 100 = crédit 1 100',l.length===3&&l.some(x=>x.account==='178'&&x.debit===100)&&l.reduce((s,x)=>s+x.debit,0)===l.reduce((s,x)=>s+x.credit,0)&&l.some(x=>x.credit===1100),l);
  ok('aucune erreur JS (saisie)',errs.length===0,errs.slice(0,3));await p.close();}
 // B) sans TCA ni régime : champ absent
 {const {p}=await boot(b,{settings:{companyName:'X',currency:'HTG',taxSystem:'aucune'},primary:true,cats:{suppliers:sup},pageInit});
@@ -32,7 +32,7 @@ const pageInit=()=>{try{sessionStorage.clear()}catch(e){}};
  ok('franchise : champ masqué',(await p.locator('[data-testid="achat-tca"]').count())===0);await p.close();}
 // C) déclaration : TCA due 10 000, déductible 4 000 → 6 000 ; mois suivant crédit
 {const inv=(id,d,ht)=>({id,number:'F'+id,date:d,client:'M',lines:[],totalHT:ht,totalTax:ht/10,total:ht*1.1,taxLabel:'TCA',paymentMode:'caisse',status:'payée',payments:[],createdAt:d+'T10:00:00Z'});
- const en=(id,d,t)=>({id,date:d,label:'Achat',lines:[{account:'607',debit:t*10,credit:0},{account:'4456',debit:t,credit:0},{account:'530',debit:0,credit:t*11}]});
+ const en=(id,d,t)=>({id,date:d,label:'Achat',lines:[{account:'607',debit:t*10,credit:0},{account:'178',debit:t,credit:0},{account:'530',debit:0,credit:t*11}]});
  const pur=[{id:11,supplier:'Fournisseur A',date:'2026-10-10',label:'x',amount:4400,amountHT:4000,tcaDeductible:400,supplierInvoiceNo:'F-1',paymentMode:'caisse',status:'payé'}];
  const entries=[en(11,'2026-10-10',4000),en(12,'2026-11-05',500)];
  const {p,errs}=await boot(b,{settings:{companyName:'X',currency:'HTG'},primary:true,cats:{invoices:[inv(1,'2026-10-05',100000),inv(2,'2026-11-05',10000)],purchases:pur,entries},pageInit});
@@ -46,7 +46,7 @@ const pageInit=()=>{try{sessionStorage.clear()}catch(e){}};
  ok('aucune erreur JS (déclaration)',errs.length===0,errs.slice(0,3));await p.close();}
 // D) crédit reporté : TCA due 1 000 en octobre, déductible 3 000 → crédit 2 000 reporté
 {const inv=(id,d,ht)=>({id,number:'F'+id,date:d,client:'M',lines:[],totalHT:ht,totalTax:ht/10,total:ht*1.1,taxLabel:'TCA',paymentMode:'caisse',status:'payée',payments:[],createdAt:d+'T10:00:00Z'});
- const entries=[{id:21,date:'2026-10-10',label:'Achat',lines:[{account:'607',debit:30000,credit:0},{account:'4456',debit:3000,credit:0},{account:'530',debit:0,credit:33000}]}];
+ const entries=[{id:21,date:'2026-10-10',label:'Achat',lines:[{account:'607',debit:30000,credit:0},{account:'178',debit:3000,credit:0},{account:'530',debit:0,credit:33000}]}];
  const {p}=await boot(b,{settings:{companyName:'X',currency:'HTG'},primary:true,cats:{invoices:[inv(1,'2026-10-05',10000),inv(2,'2026-11-05',50000)],entries},pageInit});
  await mod(p,'Rapports et analyse');await p.getByText('Déclarations fiscales',{exact:true}).first().click();await p.waitForTimeout(400);await p.getByText('Déclaration TCA',{exact:true}).first().click();await p.waitForTimeout(500);
  await p.locator('input[type=number]').first().fill('2026');await p.locator('select').filter({hasText:'Octobre'}).first().selectOption('10');await p.waitForTimeout(300);
