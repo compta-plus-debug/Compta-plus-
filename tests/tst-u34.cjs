@@ -76,7 +76,7 @@ const data=[
  ok('client 1 : 2 voyages livrés, 8 000',(await t('tr-fact-nb')).trim()==='2'&&re('8','000').test(await t('tr-fact-montant')),[await t('tr-fact-nb'),await t('tr-fact-montant')]);
  await g(p,'tr-fact-emettre').click();await p.waitForTimeout(600);
  let e=await cat(p,'entries');const te=e.filter(x=>x.kind==='transport');
- ok('écritures : 411 = 8 800, 706 = -8 000, 405 = -800',Math.abs(sum(te,'411')-8800)<.01&&Math.abs(sum(te,'706')+8000)<.01&&Math.abs(sum(te,'405')+800)<.01,[sum(te,'411'),sum(te,'706'),sum(te,'405')]);
+ ok('écritures : 411 = 8 800, 706 = -8 000, 445 = -800',Math.abs(sum(te,'411')-8800)<.01&&Math.abs(sum(te,'706')+8000)<.01&&Math.abs(sum(te,'445')+800)<.01,[sum(te,'411'),sum(te,'706'),sum(te,'445')]);
  ok('facture ouverte, numérotée FT-…-0002',(await g(p,'tr-inv-detail').count())===1&&/FT-\d{4}-0002/.test(await g(p,'tr-inv-detail').innerText()));
  await g(p,'tr-pay-montant').fill('3000');await g(p,'tr-pay-valider').click();await p.waitForTimeout(500);
  e=await cat(p,'entries');const te2=e.filter(x=>x.kind==='transport');
@@ -98,7 +98,7 @@ const data=[
  ok('dépenses : total 1 500 (hors annulées)',re('1','500').test(await t('tr-dep-tot')),await t('tr-dep-tot'));
  await g(p,'tr-dep-vehicule').selectOption('v1');await g(p,'tr-dep-nature').selectOption('carburant');await g(p,'tr-dep-montant').fill('700');await g(p,'tr-dep-valider').click();await p.waitForTimeout(500);
  e=await cat(p,'entries');const te3=e.filter(x=>x.kind==='transport');
- ok('dépense : 6053 = 700, caisse -700 en plus',Math.abs(sum(te3,'6053')-700)<.01&&Math.abs(sum(te3,'530')-(3000-700))<.01,[sum(te3,'6053'),sum(te3,'530')]);
+ ok('dépense : 60612 = 700, caisse -700 en plus',Math.abs(sum(te3,'60612')-700)<.01&&Math.abs(sum(te3,'530')-(3000-700))<.01,[sum(te3,'60612'),sum(te3,'530')]);
  ok('dépenses : 3 lignes, total 2 200',(await g(p,'tr-dep-ligne').count())===3&&re('2','200').test(await t('tr-dep-tot')),await t('tr-dep-tot'));
  // rapports
  await tab(p,'rapports');
@@ -122,7 +122,7 @@ const data=[
    await g(p,'tr-pay-annuler').click();await p.waitForTimeout(500);
    await g(p,'tr-inv-annuler').click();await p.waitForTimeout(600);
    e=await cat(p,'entries');const te4=e.filter(x=>x.kind==='transport');
-   ok('annulations : 411, 706, 445 et caisse (hors dépense) à zéro',Math.abs(sum(te4,'411'))<.01&&Math.abs(sum(te4,'706'))<.01&&Math.abs(sum(te4,'405'))<.01&&Math.abs(sum(te4,'530')+700)<.01,[sum(te4,'411'),sum(te4,'706'),sum(te4,'405'),sum(te4,'530')]);
+   ok('annulations : 411, 706, 445 et caisse (hors dépense) à zéro',Math.abs(sum(te4,'411'))<.01&&Math.abs(sum(te4,'706'))<.01&&Math.abs(sum(te4,'445'))<.01&&Math.abs(sum(te4,'530')+700)<.01,[sum(te4,'411'),sum(te4,'706'),sum(te4,'445'),sum(te4,'530')]);
    await g(p,'tr-fact-client').selectOption('c1');await p.waitForTimeout(250);
    ok('voyages refacturables après annulation',(await t('tr-fact-nb')).trim()==='2');
  } else ok('facture 0002 ouverte en premier',false,ouvert.slice(0,80));

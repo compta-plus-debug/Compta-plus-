@@ -12,6 +12,7 @@ const toRap=async(p,tab)=>{await mod(p,'Rapports et analyse');await p.getByText(
  await mod(p,'Achat et fournisseurs');
  await p.getByPlaceholder('Ex : Achat fournitures de bureau').fill('Honoraires conseil');
  await p.locator('input[type=number]').first().fill('10000');
+ await p.locator('select').filter({has:p.locator('option',{hasText:'Choisir un compte de charge'})}).selectOption('622');
  await p.locator('[data-testid="achat-retenue-type"]').selectOption('service');await p.waitForTimeout(250);
  ok('retenue affichée : 1 000',num(await p.locator('[data-testid="achat-retenue-montant"]').innerText()).includes('1000'),await p.locator('[data-testid="achat-retenue-montant"]').innerText());
  ok('net à payer : 9 000',num(await p.locator('[data-testid="achat-retenue-net"]').innerText()).includes('9000'));

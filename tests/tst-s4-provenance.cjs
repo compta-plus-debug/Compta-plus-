@@ -1,0 +1,22 @@
+// v404 — provenance des marchandises (local = A, importé = B) : vente, COGS, don, formulaire produit.
+const fs = require("fs");
+const path = require("path");
+const dossier = path.join(__dirname, "..", "src");
+const src = fs.readFileSync(path.join(dossier, "23-vente.jsx"), "utf8");
+const cles = fs.readFileSync(path.join(dossier, "73-cles-operation.jsx"), "utf8");
+const LIGNES = new Function("return " + cles.match(/const CLES_OPERATION = (\[[\s\S]*?\n\]);/)[1])();
+let fails = 0;
+const check = (c, m) => { if (!c) { fails++; console.log("ECHEC : " + m); } };
+const ligne = (cle) => LIGNES.find((x) => x.cle === cle && !x.legacy);
+check(ligne("ventes_marchandises") && ligne("ventes_marchandises").pcn.A_haiti === "60011" && ligne("ventes_marchandises").pcn.B_haiti === "60021", "variantes vente A/B absentes");
+check(ligne("stock_marchandises").pcn.A === "201" && ligne("stock_marchandises").pcn.B === "202", "variantes stock A/B absentes");
+check(/provenance === "importe" \? "B" : "A"/.test(src), "provenance non lue dans src/23");
+check(/compteOperation\("ventes_marchandises", `\$\{l\.product\.provenance === "importe" \? "B" : "A"\}_haiti`\)/.test(src), "vente marchandise non branchée sur la provenance");
+check(/cogsParGroupe/.test(src) && /compteOperation\("stock_marchandises", l\.product\.provenance/.test(src), "COGS non ventilé par provenance");
+check(/stockDonParGroupe/.test(src), "don non ventilé par provenance");
+check(/provenance: p\.provenance \|\| "local"/.test(src), "chargement produit sans provenance par défaut");
+check(/provenance: "local"/.test(src), "défaut local absent des nouveaux produits");
+check(/Provenance \(compte de vente et de stock\)/.test(src) && /value="importe"/.test(src), "sélecteur provenance absent du formulaire");
+check(!/"(707|370|607|6037|6238)"/.test(src.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n").replace(/codeAffiche\("\d+"\)/g, "")), "code marchandise en dur restant");
+console.log(fails === 0 ? "TOUT PASSE — fails=0" : "fails=" + fails);
+process.exit(fails ? 1 : 0);

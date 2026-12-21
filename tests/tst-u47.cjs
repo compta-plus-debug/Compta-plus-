@@ -12,7 +12,7 @@ const invs=[
  {id:'i4',number:'FAC-4',date:today,client:'Luc',lines:[L(1700000000001,'Riz',1,100)],globalDiscountAmount:0,fees:[],totalHT:100,totalTax:0,total:100,paymentMode:'credit',status:'partielle',payments:[{id:'p1',date:today,amount:40,account:'530'}]},
 ];
 (async()=>{const b=await chromium.launch(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{});
-{const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'405'},primary:true,cats:{invoices:invs,entries:[]}});
+{const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'445'},primary:true,cats:{invoices:invs,entries:[]}});
  await p.getByText('Comptabilité',{exact:false}).first().click();await p.waitForTimeout(900);
  ok('écarts signalés : 4 factures sans écriture',/4 écarts? détecté/.test(await p.locator('body').innerText()));
  ok('bouton de régénération proposé pour les 2 factures fiables',/Régénérer les 2 écriture/.test(await g(p,'repair-missing-entries').innerText()));
@@ -22,7 +22,7 @@ const invs=[
  const e1=ent.find(e=>e.invoiceId==='i1'),e2=ent.find(e=>e.invoiceId==='i2');
  ok('FAC-1 (crédit) : 411 débit 200 / 707 crédit 200',!!e1&&e1.lines.some(l=>l.account==='411'&&l.debit===200)&&e1.lines.some(l=>l.account==='707'&&l.credit===200),e1);
  const bal=(e)=>Math.abs(e.lines.reduce((s,l)=>s+l.debit-l.credit,0))<0.001;
- ok('FAC-2 : équilibrée, caisse 726, 405 = 66, 706 = 500−remise+frais',!!e2&&bal(e2)&&e2.lines.some(l=>l.account==='530'&&l.debit===726)&&e2.lines.some(l=>l.account==='405'&&l.credit===66),e2);
+ ok('FAC-2 : équilibrée, caisse 726, 445 = 66, 706 = 500−remise+frais',!!e2&&bal(e2)&&e2.lines.some(l=>l.account==='530'&&l.debit===726)&&e2.lines.some(l=>l.account==='445'&&l.credit===66),e2);
  ok('écritures marquées « régénérées »',ent.every(e=>e.regenerated===true));
  ok('aucune écriture inventée pour l\'article disparu ni pour la facture déjà encaissée',!ent.some(e=>e.invoiceId==='i3'||e.invoiceId==='i4'));
  ok('il reste 2 écarts à vérifier manuellement',/2 écarts? détecté/.test(await p.locator('body').innerText()));
@@ -32,7 +32,7 @@ const invs=[
  const n2=(await p.evaluate(()=>window.__srv.getCat('entries')||[])).length;ok('pas de doublon',n2===2,n2);
  await p.close();}
 // Période clôturée : rien n'est régénéré
-{const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'405',lockDate:today},primary:true,cats:{invoices:invs.slice(0,1),entries:[]}});
+{const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'445',lockDate:today},primary:true,cats:{invoices:invs.slice(0,1),entries:[]}});
  await p.getByText('Comptabilité',{exact:false}).first().click();await p.waitForTimeout(900);
  await g(p,'repair-missing-entries').click();await p.waitForTimeout(1200);
  const ent=await p.evaluate(()=>window.__srv.getCat('entries')||[]);

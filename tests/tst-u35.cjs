@@ -69,7 +69,7 @@ const data=[
  ok('2 loyers à émettre ce mois (b1 et le nouveau bail ; b2 est échu)',(await t('im-gen-nb')).trim()==='2',await t('im-gen-nb'));
  await g(p,'im-gen-emettre').click();await p.waitForTimeout(700);
  e=await cat(p,'entries');ti=e.filter(x=>x.kind==='immo');
- ok('loyers émis : 411 = 16 000 + dépôt, 706 = -15 000, 708 = -1 000',Math.abs(sum(ti,'411')-16000)<.01&&Math.abs(sum(ti,'706')+15000)<.01&&Math.abs(sum(ti,'708')+1000)<.01,[sum(ti,'411'),sum(ti,'706'),sum(ti,'708')]);
+ ok('loyers émis : 411 = 16 000 + dépôt, 706 = -15 000, 708 = -1 000',Math.abs(sum(ti,'411')-16000)<.01&&Math.abs(sum(ti,'7069')+15000)<.01&&Math.abs(sum(ti,'708')+1000)<.01,[sum(ti,'411'),sum(ti,'7069'),sum(ti,'708')]);
  const nums=(await cat(p,'immo')).filter(x=>x.type==='rent').map(x=>x.number).sort();
  ok('numéros LY- uniques et consécutifs',nums.join()===['LY-'+an+'-0001','LY-'+an+'-0002','LY-'+an+'-0003'].join(),nums);
  ok('plus rien à émettre',(await t('im-gen-nb')).trim()==='0'&&(await g(p,'im-gen-emettre').isDisabled()));

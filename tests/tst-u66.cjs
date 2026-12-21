@@ -1,0 +1,26 @@
+// v418 : compte de charge non hérité d'un achat de marchandise ; rapport ventes ↔ banque au PCN.
+const {chromium}=require('playwright');const {boot}=require('./tst-harness.cjs');
+let fails=0;const ok=(n,c,i)=>{console.log((c?'PASS ':'FAIL ')+n+(c?'':' '+JSON.stringify(i)));if(!c)fails++};
+(async()=>{const b=await chromium.launch(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{});
+const pageInit=new Function("try{localStorage.removeItem('compta-plus-active-tab');sessionStorage.clear()}catch(e){};");
+const d=new Date().toISOString().slice(0,8)+'01';
+const accounts=[['101','Caisse','Actif'],['1111','Banque','Actif'],['1311','Clients','Actif'],['4011','Fournisseurs','Passif'],['7071','Marchandises A','Charge'],['7473','Loyers','Charge'],['60011','Ventes à Haïti','Produit']].map(([code,name,type])=>({code,name,type}));
+const E=(id,label,l)=>({id,date:d,createdAt:d+'T10:00:00Z',label,lines:l.map(([account,debit,credit])=>({account,debit,credit}))});
+const entries=[E('v1','Vente banque',[['1111',5000,0],['60011',0,5000]]),E('v2','Vente caisse',[['101',3000,0],['60011',0,3000]]),E('a1','Achat marchandises',[['7071',20000,0],['1111',0,20000]])];
+const A=await boot(b,{settings:{companyName:'PCN SA',currency:'HTG',planComptable:'pcn'},primary:true,cats:{accounts,entries,suppliers:[{id:1,name:'Fournisseur A'}]},pageInit});
+const P=A.p;const T=(id)=>P.locator(`[data-testid="${id}"]`);
+await P.getByText('Gestion avancée',{exact:false}).first().click();await P.waitForTimeout(900);
+await P.getByRole('button',{name:'Ventes ↔ banque'}).first().click();await P.waitForTimeout(900);
+const n=async(id)=>(await T(id).innerText()).replace(/[^0-9-]/g,'');
+ok('ventes comptabilisées = 8 000 (achat non compté)',await n('rb-sales-total')==='8000',await T('rb-sales-total').innerText());
+ok('dont banque = 5 000',await n('rb-sales-banque')==='5000',await T('rb-sales-banque').innerText());
+ok('dont caisse = 3 000',await n('rb-sales-caisse')==='3000',await T('rb-sales-caisse').innerText());
+await P.getByText('Achat et fournisseurs',{exact:false}).first().click();await P.waitForTimeout(900);
+const ach=P.getByText('Achats',{exact:true});if(await ach.count())await ach.first().click();await P.waitForTimeout(600);
+const charge=P.locator('select').filter({has:P.locator('option',{hasText:'Choisir un compte de charge'})});
+ok('compte de charge vide au départ',await charge.inputValue()==='',await charge.inputValue());
+const kind=async(re)=>{await P.getByRole('button',{name:re}).first().click();await P.waitForTimeout(400);};
+await kind(/Réception de marchandise/);await kind(/Achat divers/);
+ok('retour à l\'achat simple : compte toujours vide',await charge.inputValue()==='',await charge.inputValue());
+ok('aucune erreur de page',A.errs.length===0,A.errs);
+await b.close();console.log(fails===0?'fails=0 TOUT PASSE':'fails='+fails);process.exit(fails?1:0);})();

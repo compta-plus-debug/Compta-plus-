@@ -1,0 +1,26 @@
+// v421 : au PCN, trésorerie, bilan classé et flux suivent les classes du PCN.
+const {chromium}=require('playwright');const fs=require('fs');const {boot}=require('./tst-harness.cjs');
+let fails=0;const ok=(n,c,i)=>{console.log((c?'PASS ':'FAIL ')+n+(c?'':' '+JSON.stringify(i)));if(!c)fails++};
+const R=(f)=>fs.readFileSync(__dirname+'/../src/'+f,'utf8');
+const t=R('72-plan-comptable-pcn.jsx');const s=t.indexOf('[',t.indexOf('=',t.indexOf('PLAN_COMPTABLE_PCN =')));
+const PCN=eval(t.slice(s,t.indexOf('\n]',s)+2)).filter(a=>a.postable).map(({code,name,type})=>({code,name,type}));
+const c35=R('35-rapports-et-bilans.jsx');const fn=(n)=>c35.match(new RegExp('function '+n+'\\([a-z, ]*\\) \\{[\\s\\S]*?\\n\\}'))[0];
+const tres=c=>/^1[01]\d/.test(c)||c==='132';
+const M=new Function('estCompteTresorerie','planComptableCourant',fn('bdSectionPcn')+fn('bdAccountSection')+fn('fluxClassOf')+'return {bd:bdAccountSection,fx:fluxClassOf}')(tres,()=>'pcn');
+const by=c=>PCN.find(a=>a.code===c);
+for(const [c,sec] of [['1121','treso'],['102','treso'],['1311','creances'],['201','stocks'],['397','stocks'],['351','immo'],['395','amort'],['4100','dettesExpl'],['4201','dettesFin'],['487','provisions']]) ok('bilan : '+c+' → '+sec,by(c)&&M.bd(by(c))===sec,[by(c),by(c)&&M.bd(by(c))]);
+for(const [c,f] of [['351','investissement'],['4110','investissement'],['4201','financement'],['5412.1','financement'],['201','exploitation'],['1311','exploitation']]) ok('flux : '+c+' → '+f,M.fx(c)===f,M.fx(c));
+const E=(id,lines)=>({id,date:'2026-03-01',createdAt:'2026-03-01T10:00:00Z',label:'e'+id,lines:lines.map(([account,debit,credit])=>({account,debit,credit}))});
+const entries=[E(1,[['1111',100000,0],['4201',0,100000]]),E(2,[['101',5000,0],['5412.1',0,5000]]),E(3,[['1121',13000,0],['1111',0,13000]]),E(4,[['351',60000,0],['4110',0,60000]])];
+(async()=>{const b=await chromium.launch(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{});
+const {p,errs}=await boot(b,{settings:{companyName:'Essai SA',currency:'HTG',planComptable:'pcn'},primary:true,cats:{accounts:[...PCN,{code:'5412.1',name:'Capital — Jean',type:'Capitaux propres'}],entries},pageInit:new Function("try{localStorage.clear();sessionStorage.clear()}catch(e){}")});
+const txt=async()=>(await p.evaluate(()=>document.body.innerText)).replace(/[\u00a0\u202f]/g,' ');
+const card=(await txt()).split('Trésorerie (Banque + Caisse)')[1]||'';
+ok('tableau de bord : trésorerie 105 000',/105[ .,]?000/.test(card.slice(0,60)),card.slice(0,60));
+await p.getByText('Rapports et analyse',{exact:true}).first().click();await p.waitForTimeout(900);
+ok('rapports affichés sans erreur',errs.length===0,errs.slice(0,3));
+await p.getByText('Flux de trésorerie',{exact:true}).first().click();await p.waitForTimeout(700);
+const fx=await txt();const fin=(fx.split('Trésorerie en fin de période')[1]||'').slice(0,40);
+ok('flux : trésorerie de fin 105 000 (compte en devises compris)',/105[ .,]?000/.test(fin)&&!/-/.test(fin.slice(0,12)),fin);
+ok('flux : aucun écart de rapprochement',!/Écart de rapprochement/.test(fx),null);
+await b.close();console.log(fails===0?'fails=0 TOUT PASSE':'fails='+fails);process.exit(fails?1:0);})();

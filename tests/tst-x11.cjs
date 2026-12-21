@@ -36,14 +36,14 @@ const sold=(e,a)=>e.flatMap(x=>x.lines).filter(l=>l.account===a).reduce((s,l)=>s
  ok('achat sans montant refusé',(await cat(p,'indus')).filter(r=>r.type==='achat').length===0);
  await g(p,'in-ach-montant').fill('2500');await g(p,'in-ach-enregistrer').click();await p.waitForTimeout(350);
  let e=await ent(p);
- ok('achat : 601 débit 2500 / caisse 530 crédit',sold(e,'601')===2500&&sold(e,'530')===-2500,e);
+ ok('achat : 6011 débit 2500 / caisse 530 crédit',sold(e,'6011')===2500&&sold(e,'530')===-2500,e);
  await g(p,'in-mat-ligne').first().locator('[data-testid="in-mat-ouvrir"]').click();await p.waitForTimeout(250);
  ok('stock farine 50 et prix moyen 50',/^50$/.test((await g(p,'in-mat-stock').first().innerText()).trim())&&/50/.test(await g(p,'in-mat-ligne').first().innerText()));
  await g(p,'in-ach-qte').fill('10');await g(p,'in-ach-montant').fill('600');await g(p,'in-ach-mode').selectOption('apayer');await g(p,'in-ach-enregistrer').click();await p.waitForTimeout(250);
  ok('achat à payer sans fournisseur refusé',(await cat(p,'indus')).filter(r=>r.type==='achat').length===1);
  await g(p,'in-ach-fournisseur').fill('Moulin Dupont');await g(p,'in-ach-enregistrer').click();await p.waitForTimeout(350);
  e=await ent(p);
- ok('achat à payer : crédit 401',sold(e,'401')===-600&&sold(e,'601')===3100,e);
+ ok('achat à payer : crédit 401',sold(e,'401')===-600&&sold(e,'6011')===3100,e);
  await g(p,'in-ach-ligne').nth(1).locator('[data-testid="in-ach-regler"]').click();await p.waitForTimeout(250);
  await g(p,'in-reg-montant').fill('200');await g(p,'in-reg-valider').click();await p.waitForTimeout(350);
  e=await ent(p);
@@ -157,7 +157,7 @@ const sold=(e,a)=>e.flatMap(x=>x.lines).filter(l=>l.account===a).reduce((s,l)=>s
  ok('dépense sans montant refusée',(await g(p,'in-dep-ligne').count())===0);
  await g(p,'in-dep-nature').selectOption('energie');await g(p,'in-dep-montant').fill('300');await g(p,'in-dep-enregistrer').click();await p.waitForTimeout(350);
  e=await ent(p);
- ok('dépense : 605 débit 300',sold(e,'605')===300,sold(e,'605'));
+ ok('dépense : 6061 débit 300',sold(e,'6061')===300,sold(e,'6061'));
  ok('total des dépenses',/300/.test(await g(p,'in-dep-tot').innerText()));
  // rapports
  await to(p,'rapports');

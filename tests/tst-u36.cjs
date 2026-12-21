@@ -117,7 +117,7 @@ const data=[
  await tab(p,'depenses');
  await g(p,'bt-dep-chantier').selectOption('s1');await g(p,'bt-dep-nature').selectOption('materiaux');await g(p,'bt-dep-montant').fill('2000');await g(p,'bt-dep-valider').click();await p.waitForTimeout(500);
  e=await cat(p,'entries');tb=e.filter(x=>x.kind==='btp');
- ok('dépense payée : 601 = 2 000',Math.abs(sum(tb,'601')-2000)<.01,sum(tb,'601'));
+ ok('dépense payée : 6012 = 2 000',Math.abs(sum(tb,'6012')-2000)<.01,sum(tb,'6012'));
  await g(p,'bt-dep-montant').fill('3000');await g(p,'bt-dep-mode').selectOption('apayer');await g(p,'bt-dep-valider').click();await p.waitForTimeout(400);
  ok('dette sans fournisseur refusée',(await g(p,'bt-dep-ligne').count())===3);
  await g(p,'bt-dep-tiers').fill('Quincaillerie X');await g(p,'bt-dep-valider').click();await p.waitForTimeout(500);

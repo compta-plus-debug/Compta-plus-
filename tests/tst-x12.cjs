@@ -54,7 +54,7 @@ const seed=()=>[
  const dep=(await cat(p,'agri')).find(r=>r.type==='dep');
  ok('dépense journaliers imputée à la campagne, écriture 661/530',dep&&dep.campId&&dep.entryId,dep);
  const ent=await p.evaluate(()=>window.__srv.getCat('entries')||[]);
- ok('écriture comptable Débit 6612 / Crédit caisse 530 de 500',ent.some(e=>(e.lines||[]).some(l=>l.account==='6612'&&l.debit===500)&&(e.lines||[]).some(l=>l.account==='530'&&l.credit===500)),ent.map(e=>e.label));
+ ok('écriture comptable Débit 6212 / Crédit caisse 530 de 500',ent.some(e=>(e.lines||[]).some(l=>l.account==='6212'&&l.debit===500)&&(e.lines||[]).some(l=>l.account==='530'&&l.credit===500)),ent.map(e=>e.label));
  await g(p,'ag-dep-nature').selectOption('salarie');await g(p,'ag-dep-montant').fill('300');await g(p,'ag-dep-enregistrer').click();await p.waitForTimeout(300);
  ok('main-d\'œuvre salariée sans campagne choisie refusée',(await cat(p,'agri')).filter(r=>r.type==='dep').length===1);
  await g(p,'ag-dep-cible').selectOption({index:1});await g(p,'ag-dep-enregistrer').click();await p.waitForTimeout(400);

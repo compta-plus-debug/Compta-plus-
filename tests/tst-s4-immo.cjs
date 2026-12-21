@@ -1,0 +1,20 @@
+// S4b — module Immobilier : loyers, charges refacturées, dépôts passent par les clés (src/62).
+const fs = require("fs");
+const path = require("path");
+const dossier = path.join(__dirname, "..", "src");
+const src62 = fs.readFileSync(path.join(dossier, "62-immobilier.jsx"), "utf8");
+const cles = fs.readFileSync(path.join(dossier, "73-cles-operation.jsx"), "utf8");
+const LIGNES = new Function("return " + cles.match(/const CLES_OPERATION = (\[[\s\S]*?\n\]);/)[1])();
+let fails = 0;
+const check = (c, m) => { if (!c) { fails++; console.log("ECHEC : " + m); } };
+const actuelDe = (cle) => { const l = LIGNES.find((x) => x.cle === cle && !x.legacy); return l ? l.actuel : null; };
+check(actuelDe("loyers_immobilier") === "7069", "loyers_immobilier ≠ 706 sur le plan actuel");
+check(actuelDe("charges_locatives_refacturees") === "708", "charges_locatives_refacturees ≠ 708");
+check(actuelDe("depots_recus") === "165", "depots_recus ≠ 165");
+const pcn = LIGNES.find((x) => x.cle === "loyers_immobilier");
+check(pcn && pcn.pcn === "6121" && pcn.statut === "exact", "loyers_immobilier doit viser 6121 exact");
+const corps = src62.split("\n").filter((l) => !l.startsWith("//") && !/: \{ name:/.test(l)).join("\n");
+check(!/"(706|708|165)"/.test(corps), "code de compte en dur restant dans src/62");
+check(/compteOperation\("loyers_immobilier"\)/.test(src62), "loyers non branchés sur la clé loyers_immobilier");
+console.log(fails === 0 ? "TOUT PASSE — fails=0" : "fails=" + fails);
+process.exit(fails ? 1 : 0);

@@ -28,7 +28,7 @@ const num=async(p,t)=>{const s=(await g(p,t).innerText());return s};
  await g(p,'ie-frais-nature').selectOption('tca');await g(p,'ie-frais-montant').fill('3289');await g(p,'ie-frais-mode').selectOption('banque');await g(p,'ie-frais-ajouter').click();await p.waitForTimeout(500);
  const rev=(await num(p,'ie-imp-revient')).replace(/\s/g,'');ok('coût de revient = 31460 (la TCA récupérable en est exclue)',/31.?460/.test(rev),rev);
  e=await cat(p,'entries');const ie2=e.filter(x=>x.kind==='impex');
- ok('droits en 608 (+2860), TCA en 178 = 3289, caisse -2860, banque -3289',Math.abs(sum(ie2,'608')-5460)<.01&&Math.abs(sum(ie2,'178')-3289)<.01&&Math.abs(sum(ie2,'530')+2860)<.01&&Math.abs(sum(ie2,'512')+3289)<.01,[sum(ie2,'608'),sum(ie2,'178'),sum(ie2,'530'),sum(ie2,'512')]);
+ ok('droits en 608 (+2860), TCA en 4456 = 3289, caisse -2860, banque -3289',Math.abs(sum(ie2,'608')-5460)<.01&&Math.abs(sum(ie2,'4456')-3289)<.01&&Math.abs(sum(ie2,'530')+2860)<.01&&Math.abs(sum(ie2,'512')+3289)<.01,[sum(ie2,'608'),sum(ie2,'4456'),sum(ie2,'530'),sum(ie2,'512')]);
  // règlement 220 USD à 135
  await g(p,'ie-paie-usd').fill('220');await g(p,'ie-paie-taux').fill('135');await g(p,'ie-paie-valider').click();await p.waitForTimeout(600);
  e=await cat(p,'entries');const ie3=e.filter(x=>x.kind==='impex');

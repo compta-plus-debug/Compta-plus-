@@ -93,7 +93,7 @@ const fn=f=>new Function('('+f.toString()+')()');
  const x=e[0]||{lines:[]};
  ok('avance transformée en produit : Débit 487 600',ligne(x,'487')===600,x);
  ok('créance : Débit 4111 1 500 (400 + 1 100)',ligne(x,'4111')===1500,x);
- ok('produits : 7061 1 000 et 7068 1 000 ; TCA 405 : 100',ligne(x,'7061')===-1000&&ligne(x,'7068')===-1000&&ligne(x,'405')===-100,x);
+ ok('produits : 7061 1 000 et 7068 1 000 ; TCA 445 : 100',ligne(x,'7061')===-1000&&ligne(x,'7068')===-1000&&ligne(x,'445')===-100,x);
  ok('plus rien à constater',(await p.locator('[data-testid="ecole-nb-aconstater"]').innerText())==='0');
  ok('aucune erreur JS (constatation)',errs.length===0,errs.slice(0,3));await p.close();}
 // D) sauvegarde : les données de l'école font partie de l'export
