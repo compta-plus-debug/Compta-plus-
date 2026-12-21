@@ -51,6 +51,9 @@ let source = noms.map((n) => fs.readFileSync(path.join(dossierParties, n), "utf8
 // 2) Cible TEST : même substitution que l'ancienne publication (première occurrence par ligne)
 const appliquerCible = (texte) => {
   if (cible !== "test") return texte;
+  // S7 (recette) : le PCN est proposé sur TEST uniquement. La source reste à false (PROD inchangé).
+  // Les entreprises existantes restent sur le plan actuel ; le choix PCN reste réservé à l'administrateur principal.
+  texte = texte.replace("const PCN_DISPONIBLE = false;", "const PCN_DISPONIBLE = true;");
   const subs = [
     ["cnmmxpwlgovzbcfqaxqm", "lfpqetfasjqnucklvwah"],
     ["sb_publishable_Ba1KJd2YY-eLaCy1FRECIA_C1DoyAjL", "sb_publishable_dQ2C3wy2LikR2IY2BgSrlQ_Go9Gj9Da"],
