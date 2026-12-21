@@ -1,7 +1,9 @@
 // ═══ MODULE ═══
 // @module Hotellerie
-// @depends EC_CSS, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille, ecTelecharger
+// @depends codeAffiche, EC_CSS, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille, ecTelecharger
+//   cleTaxeCollectee
 //   isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useState
+//   compteOperation
 // @exports HotelModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Hôtellerie : types de chambres et tarifs, chambres et ménage, planning, réservations (arrivée, départ), acomptes, services annexes,
@@ -10,7 +12,7 @@
 //
 // Comptabilité :
 //  • acompte reçu (à la réservation ou pendant le séjour) : Débit caisse ou banque / Crédit 4191 « acomptes reçus des clients » ;
-//  • départ (facturation du séjour) : Débit caisse ou banque (solde) et 4191 (acomptes déduits) / Crédit 7076 hébergement, 7077 services annexes,
+//  • départ (facturation du séjour) : Débit caisse ou banque (solde) et 4191 (acomptes déduits) / Crédit 7063 hébergement, 7064 services annexes,
 //    4476 taxe de séjour à reverser (si activée), 445 TCA (si activée) ; une chambre n'est donc un revenu qu'au départ du client ;
 //  • annulation ou absence avec acompte : soit remboursement (Débit 4191 / Crédit caisse ou banque), soit acompte conservé
 //    (Débit 4191 / Crédit 7078 indemnités d'annulation conservées). Comptes et traitement fiscal à confirmer avec l'expert-comptable.
@@ -20,12 +22,12 @@ const HO_COMPTES = {
   "530": { name: "Caisse", type: "Actif" },
   "512": { name: "Banque", type: "Actif" },
   "4191": { name: "Clients — acomptes reçus", type: "Passif" },
-  "7076": { name: "Ventes d'hébergement", type: "Produit" },
-  "7077": { name: "Services annexes de l'hôtel", type: "Produit" },
+  "7063": { name: "Ventes d'hébergement", type: "Produit" },
+  "7064": { name: "Services annexes de l'hôtel", type: "Produit" },
   "7078": { name: "Indemnités d'annulation conservées", type: "Produit" },
   "4476": { name: "Taxe de séjour à reverser", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
 };
 const HO_MODES = [["especes", "Espèces"], ["banque", "Banque / carte"]];
 const HO_MENAGE = [["propre", "Propre"], ["sale", "À nettoyer"], ["maintenance", "Hors service"]];
@@ -104,7 +106,7 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
   const nomChambre = (id) => { const r = roomDe(id); return r.number ? "Chambre " + r.number : "—"; };
   const guestDe = (id) => guests.find((g) => g.id === id) || {};
   const maj = (id, fn) => setHotel((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
-  const compteMode = (m) => (m === "banque" ? "512" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : compteOperation("caisse"));
   const ecrire = (date, label, lines, dossierId) => {
     const e = { id: uid(), date, createdAt: new Date().toISOString(), label, lines: lines.filter((l) => l.debit > 0 || l.credit > 0), kind: "hotel", dossierId };
     setEntries((prev) => [...prev, e]);
@@ -245,8 +247,8 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
     const id = hoId();
     const b = { type: "booking", id, number: numero("RS", bookings, "number", today), guestId: v.guestId, roomId: room.id, from: v.from, to: v.to, adults, children, rate: hoR2(rate), status: "reservee", extras: [], deposits: [], notes: (v.notes || "").trim(), createdAt: new Date().toISOString(), by: currentUserEmail || "" };
     if (dep > 0) {
-      hoAjouterComptes(accounts, setAccounts, [compteMode(v.depMode), "4191"]);
-      const e = ecrire(today, "Acompte réservation " + b.number + " — " + guestDe(v.guestId).name, [{ account: compteMode(v.depMode), debit: dep, credit: 0 }, { account: "4191", debit: 0, credit: dep }], id);
+      hoAjouterComptes(accounts, setAccounts, [compteMode(v.depMode), compteOperation("clients_acomptes")]);
+      const e = ecrire(today, "Acompte réservation " + b.number + " — " + guestDe(v.guestId).name, [{ account: compteMode(v.depMode), debit: dep, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: 0, credit: dep }], id);
       b.deposits.push({ id: hoId(), date: today, amount: dep, mode: v.depMode, entryId: e.id, status: "valide" });
     }
     setHotel((prev) => [...(prev || []), b]);
@@ -271,8 +273,8 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
     const a = hoR2(Number(dp.amount));
     if (!(a > 0)) { showToast("Indiquez le montant de l'acompte."); return; }
     if (!verifDate(today, "encaisser un acompte")) return;
-    hoAjouterComptes(accounts, setAccounts, [compteMode(dp.mode), "4191"]);
-    const e = ecrire(today, "Acompte " + b.number + " — " + guestDe(b.guestId).name, [{ account: compteMode(dp.mode), debit: a, credit: 0 }, { account: "4191", debit: 0, credit: a }], b.id);
+    hoAjouterComptes(accounts, setAccounts, [compteMode(dp.mode), compteOperation("clients_acomptes")]);
+    const e = ecrire(today, "Acompte " + b.number + " — " + guestDe(b.guestId).name, [{ account: compteMode(dp.mode), debit: a, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: 0, credit: a }], b.id);
     maj(b.id, (x) => ({ ...x, deposits: [...(x.deposits || []), { id: hoId(), date: today, amount: a, mode: dp.mode, entryId: e.id, status: "valide" }] }));
     setDp({ amount: "", mode: dp.mode });
     showToast("Acompte de " + hoM(a) + " encaissé.");
@@ -297,9 +299,9 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
     if (dep > 0 && !verifDate(today, "traiter l'acompte")) return;
     if (dep > 0) {
       const compte = compteMode((b.deposits[b.deposits.length - 1] || {}).mode);
-      hoAjouterComptes(accounts, setAccounts, [compte, "4191", "7078"]);
-      if (an.acompte === "rembourser") ecrire(today, "Remboursement acompte " + b.number, [{ account: "4191", debit: dep, credit: 0 }, { account: compte, debit: 0, credit: dep }], b.id);
-      else ecrire(today, "Acompte conservé " + b.number + " (annulation)", [{ account: "4191", debit: dep, credit: 0 }, { account: "7078", debit: 0, credit: dep }], b.id);
+      hoAjouterComptes(accounts, setAccounts, [compte, compteOperation("clients_acomptes"), compteOperation("indemnites_annulation")]);
+      if (an.acompte === "rembourser") ecrire(today, "Remboursement acompte " + b.number, [{ account: compteOperation("clients_acomptes"), debit: dep, credit: 0 }, { account: compte, debit: 0, credit: dep }], b.id);
+      else ecrire(today, "Acompte conservé " + b.number + " (annulation)", [{ account: compteOperation("clients_acomptes"), debit: dep, credit: 0 }, { account: compteOperation("indemnites_annulation"), debit: 0, credit: dep }], b.id);
     }
     maj(b.id, (x) => ({ ...x, status: an.raison === "absent" ? "absent" : "annulee", cancelledAt: today, acompteTraite: dep > 0 ? an.acompte : "" }));
     showToast("Réservation " + b.number + (an.raison === "absent" ? " marquée « client absent »" : " annulée") + (dep > 0 ? " ; acompte " + (an.acompte === "rembourser" ? "remboursé" : "conservé") + "." : "."));
@@ -329,13 +331,13 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
         if (Math.abs(s - reste) > 0.005) { showToast("Les paiements totalisent " + hoM(s) + " mais le solde à payer est de " + hoM(reste) + "."); return; }
       }
     }
-    const credits = [{ account: "7076", debit: 0, credit: t.heberg }];
-    if (t.services > 0) credits.push({ account: "7077", debit: 0, credit: t.services });
-    if (t.sejour > 0) credits.push({ account: "4476", debit: 0, credit: t.sejour });
-    if (t.tca > 0) credits.push({ account: "405", debit: 0, credit: t.tca });
+    const credits = [{ account: compteOperation("ventes_hebergement"), debit: 0, credit: t.heberg }];
+    if (t.services > 0) credits.push({ account: compteOperation("services_annexes_hotel"), debit: 0, credit: t.services });
+    if (t.sejour > 0) credits.push({ account: compteOperation("taxe_sejour"), debit: 0, credit: t.sejour });
+    if (t.tca > 0) credits.push({ account: cleTaxeCollectee(), debit: 0, credit: t.tca });
     const debits = {};
     pays.forEach((p) => { const c = compteMode(p.mode); debits[c] = hoR2((debits[c] || 0) + p.amount); });
-    if (ac > 0) debits["4191"] = ac;
+    if (ac > 0) debits[compteOperation("clients_acomptes")] = ac;
     hoAjouterComptes(accounts, setAccounts, [...Object.keys(debits), ...credits.map((c) => c.account)]);
     const number = numero("FH", factures.map((x) => ({ n: x.invoice.number })), "n", depart);
     const e = ecrire(depart, "Séjour " + b.number + " — " + guestDe(b.guestId).name + " — " + nomChambre(b.roomId), [...Object.keys(debits).map((c) => ({ account: c, debit: debits[c], credit: 0 })), ...credits], b.id);
@@ -547,7 +549,7 @@ function HotelModule({ hotel, setHotel, entries, setEntries, accounts, setAccoun
           {reg.sejourOn && <div className="mb-2">{lab("Montant par adulte et par nuit")}<input type="number" min="0" step="0.01" value={reg.sejour} onChange={(e) => setFr({ ...reg, sejour: e.target.value })} data-testid="hotel-sejour-montant" className={ecInput + " tabular"} style={{ ...ecBorder, maxWidth: 180 }} /></div>}
           <label className="flex items-center gap-2 text-sm mb-2"><input type="checkbox" checked={!!reg.tcaOn} onChange={(e) => setFr({ ...reg, tcaOn: e.target.checked })} data-testid="hotel-tca" />Ajouter la TCA ({Number(settings.taxRate) || 0} %) sur l'hébergement et les services</label>
           <button onClick={saveCfg} className="px-3 py-2 rounded text-sm" style={ecBtnGold} data-testid="hotel-reglages-enregistrer">Enregistrer</button>
-          <div className="text-xs mt-2" style={{ color: "#7A7460" }}>Rien n'est activé tant que vous ne le décidez pas. La taxe de séjour est gardée en compte 4476 (à reverser à qui de droit). Taux et obligations à confirmer avec votre expert-comptable.</div></div>
+          <div className="text-xs mt-2" style={{ color: "#7A7460" }}>Rien n'est activé tant que vous ne le décidez pas. La taxe de séjour est gardée en compte {codeAffiche("4476")} (à reverser à qui de droit). Taux et obligations à confirmer avec votre expert-comptable.</div></div>
       </div>)}
     </div>
   );

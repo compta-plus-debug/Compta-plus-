@@ -3,6 +3,7 @@
 // @depends BadgeDollar, BarChart3, Bed, BookOpen, Boxes, Briefcase, Building, ClipboardIcon, Cross
 //   Hammer, Heart, Settings, ShoppingCart, Sprout, Truck, Users, Utensils, Wallet
 // @exports ACCOUNTING_ONLY_HIDDEN_GESTION_TABS, ASSET_CATEGORIES, CURRENCIES, CURRENT_CURRENCY
+//   PCN_DISPONIBLE, cleTaxeCollectee, cleTaxeDeductible, planComptableCourant, setPlanComptableCourant
 //   DEFAULT_ACCOUNTS, DEFAULT_CLIENTS, DEFAULT_PRODUCTS, DEFAULT_SETTINGS, DEFAULT_SUPPLIERS
 //   DEFAULT_USERS, MENTION_EXPERT, MENTION_EXPERT_COURTE, MODULES, ROLE_MODULE_ACCESS, TAX_SYSTEMS
 //   VENDEUR_WRITABLE_CATEGORIES, __uidCounter, allowedModulesFor, isLocked, rangModule, roleLabel
@@ -87,6 +88,18 @@ const MENTION_EXPERT = "Compta+ est un outil d'aide à la gestion et à la tenue
 const MENTION_EXPERT_COURTE = "Outil d'aide à la gestion : ne remplace pas un expert-comptable. À faire valider avant dépôt ou remise à un tiers.";
 const VENDEUR_WRITABLE_CATEGORIES = ["products", "invoices", "movements", "entries", "ecole", "sante", "resto", "hotel", "transport", "immo", "btp", "indus", "agri", "ong", "services"]; // « ecole » : secrétaire-caissier(ère) du bloc Écoles et « sante » : réception ou comptoir du bloc Santé (nécessitent les scripts SQL des v261 et v270)
 
+// ─── Plan comptable en vigueur ───
+// Chaque entreprise a UN plan, fixé au choix et verrouillé dès la première écriture.
+// Les modules lisent les comptes de taxe par clé (cleTaxeCollectee / cleTaxeDeductible),
+// jamais par code en dur : le code change selon le plan.
+// PCN_DISPONIBLE reste à false tant que les étapes S3 à S7 (clés logiques, modules, recette) ne sont pas livrées.
+const PCN_DISPONIBLE = false;
+let _planComptableCourant = "actuel";
+const setPlanComptableCourant = (p) => { _planComptableCourant = p === "pcn" && PCN_DISPONIBLE ? "pcn" : "actuel"; };
+const planComptableCourant = () => _planComptableCourant;
+const cleTaxeCollectee = () => (_planComptableCourant === "pcn" ? "405" : "445");
+const cleTaxeDeductible = () => (_planComptableCourant === "pcn" ? "178" : "4456");
+
 const DEFAULT_ACCOUNTS = [
   { code: "101", name: "Capital", type: "Capitaux propres" },
   { code: "110", name: "Report à nouveau", type: "Capitaux propres" },
@@ -95,8 +108,8 @@ const DEFAULT_ACCOUNTS = [
   { code: "108", name: "Report d'ouverture (solde initial)", type: "Capitaux propres" },
   { code: "411", name: "Clients", type: "Actif" },
   { code: "401", name: "Fournisseurs", type: "Passif" },
-  { code: "405", name: "T.C.A. à payer", type: "Passif" },
-  { code: "178", name: "T.C.A à récupérer", type: "Actif" },
+  { code: "445", name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
+  { code: "4456", name: "Taxe déductible sur achats (TCA)", type: "Actif" },
   { code: "512", name: "Banque", type: "Actif" },
   { code: "530", name: "Caisse", type: "Actif" },
   { code: "5112", name: "Chèques à encaisser", type: "Actif" },
@@ -106,8 +119,8 @@ const DEFAULT_ACCOUNTS = [
   { code: "6817", name: "Dotations aux dépréciations des stocks", type: "Charge" },
   { code: "7817", name: "Reprises sur dépréciations des stocks", type: "Produit" },
   { code: "491", name: "Provisions pour créances douteuses", type: "Actif" },
-  { code: "6816", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
-  { code: "7816", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
+  { code: "68174", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
+  { code: "78174", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
   { code: "654", name: "Pertes sur créances irrécouvrables", type: "Charge" },
   { code: "2154", name: "Matériel industriel", type: "Actif" },
   { code: "28154", name: "Amortissements — Matériel industriel", type: "Actif" },
@@ -195,7 +208,8 @@ const DEFAULT_SETTINGS = {
   requireAdminMfa: false, // Double authentification obligatoire pour les administrateurs de cette entreprise
   taxSystem: "aucune", // "tca" | "aucune" — par défaut : aucune taxe
   taxRate: TAX_SYSTEMS.aucune.defaultRate,
-  taxAccount: "405",
+  taxAccount: "445",
+  planComptable: "actuel", // "actuel" (plan historique, défaut) | "pcn" (Plan comptable national, en préparation)
   taxDeductibleOnPurchases: true,
   lockDate: "", // Clôture d'exercice/période : aucune écriture datée ≤ cette date ne peut être créée, modifiée ou annulée
   nextInvoiceNumber: 1, // Compteur strictement croissant : garantit une numérotation de factures sans trous ni doublons

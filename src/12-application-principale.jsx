@@ -1,6 +1,9 @@
 // ═══ MODULE ═══
 // @module Application principale
 // @depends APP_VERSION, AchatModule, deconnexionSecurisee, AdminMfaEnforcer, AdminModule, AgriModule, AnnouncementsBanner
+//   setComptesUtilises
+//   estCompteTresorerie, estCompteCaisse
+//   setPlanComptableCourant, PCN_DISPONIBLE, compteOperation
 //   BZ_ACCOUNTS, Boxes, BtpModule, CRMModule, CURRENT_CURRENCY, CabinetSpace, CaisseBanqueModule
 //   CentreDeGestionModule, ComingSoon, ComptaModule, CreditCard, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS
 //   DEFAULT_PRODUCTS, DEFAULT_SETTINGS, DEFAULT_SUPPLIERS, DEFAULT_USERS, Dashboard, EcolesModule
@@ -19,6 +22,7 @@
 //   pjTraceText, resolveMembership, roleLabel, ruleRefusalMessage, sanitizeUserMessage
 //   sealEntries, secteursDroits, supabase, tarifPrixUsd, todayStr, uid, unwrapVersioned
 //   useBackNav, useEffect, useMemo, useState
+//   planComptableCourant
 // @exports App
 // ═══ FIN DE L'EN-TÊTE ═══
 // Protection légère de l'affichage : on ne peut ni glisser un texte de l'écran, ni le déposer dans un champ.
@@ -157,6 +161,7 @@ function App() {
   const [payslips, setPayslips] = useState([]);
   const [salaryAdvances, setSalaryAdvances] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  useEffect(() => { setPlanComptableCourant(settings.planComptable); }, [settings.planComptable]);
   const [users, setUsers] = useState(DEFAULT_USERS);
   // Journal des modifications : trace qui a fait quoi, où, et quand. Alimenté par
   // logAudit(), défini plus bas une fois currentUserEmail disponible.
@@ -168,6 +173,7 @@ function App() {
   // entreprises, et les écritures les utilisant afficheraient un compte sans nom.
   useEffect(() => {
     if (!loaded) return;
+    if (settings.planComptable === "pcn") return; // le PCN a sa propre nomenclature : aucun compte du plan actuel n'y est ajouté
     const missing = [
       { code: "370", name: "Stock de marchandises", type: "Actif" },
       { code: "39", name: "Dépréciation des stocks", type: "Actif" },
@@ -175,8 +181,8 @@ function App() {
       { code: "6817", name: "Dotations aux dépréciations des stocks", type: "Charge" },
       { code: "7817", name: "Reprises sur dépréciations des stocks", type: "Produit" },
       { code: "491", name: "Provisions pour créances douteuses", type: "Actif" },
-      { code: "6816", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
-      { code: "7816", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
+      { code: "68174", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
+      { code: "78174", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
       { code: "654", name: "Pertes sur créances irrécouvrables", type: "Charge" },
       { code: "110", name: "Report à nouveau", type: "Capitaux propres" },
       { code: "106", name: "Réserves", type: "Capitaux propres" },
@@ -187,8 +193,8 @@ function App() {
       ]),
       { code: "6811", name: "Dotations aux amortissements des immobilisations", type: "Charge" },
       { code: "404", name: "Fournisseurs d'immobilisations", type: "Passif" },
-      { code: "405", name: "T.C.A. à payer", type: "Passif" },
-      { code: "178", name: "T.C.A à récupérer", type: "Actif" },
+      { code: "445", name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
+      { code: "4456", name: "Taxe déductible sur achats (TCA)", type: "Actif" },
       { code: "431", name: "Charges sociales et fiscales à payer", type: "Passif" },
       { code: "4081", name: "Fournisseurs — Factures non parvenues", type: "Passif" },
       { code: "4181", name: "Clients — Factures à établir", type: "Actif" },
@@ -199,9 +205,9 @@ function App() {
       { code: "6815", name: "Dotations aux provisions pour risques", type: "Charge" },
       { code: "7815", name: "Reprises sur provisions pour risques", type: "Produit" },
     ].filter((a) => !accounts.some((existing) => existing.code === a.code));
-    // Anciens codes TCA (IVA/TCA) : le 445 et le 4456 restent dans le plan pour les
-    // écritures déjà passées, mais sont renommés « ancien code » (aucune écriture modifiée).
-    const legacyNames = { "445": "Taxe collectée — ancien code (écritures antérieures)", "4456": "Taxe déductible — ancien code (écritures antérieures)" };
+    // Plan actuel : intitulés TCA d'origine (445 et 4456). Aucune écriture n'est modifiée.
+    const nomsTca = { "445": "Taxe collectée sur ventes (TCA)", "4456": "Taxe déductible sur achats (TCA)" };
+    const legacyNames = nomsTca;
     const legacyToRename = accounts.some((a) => legacyNames[a.code] && a.name !== legacyNames[a.code]);
     if (missing.length > 0 || legacyToRename) {
       setAccounts((prev) => [
@@ -309,8 +315,21 @@ function App() {
     // volontaire (voir plus bas), on saute l'écran d'accueil général et on va
     // directement dans le bloc Entreprise, avec des données fraîchement relues —
     // pas l'état resté en mémoire depuis avant le rechargement.
-    try { return sessionStorage.getItem("compta_skip_landing") !== "1"; } catch (e) { return true; }
+    // Rechargement automatique (réseau revenu, onglet remis en mémoire par le téléphone) : si on avait déjà quitté l'écran
+    // des blocs dans cet onglet, on n'y retourne pas.
+    try { return sessionStorage.getItem("compta_skip_landing") !== "1" && sessionStorage.getItem("compta_landing_left") !== "1"; } catch (e) { return true; }
   });
+  const lastActiveAuDemarrageRef = React.useRef((() => { try { return sessionStorage.getItem("compta_last_active"); } catch (e) { return null; } })());
+  useEffect(() => {
+    try {
+      if (platformLanding) { sessionStorage.removeItem("compta_landing_left"); sessionStorage.removeItem("compta_last_active"); }
+      else {
+        sessionStorage.setItem("compta_landing_left", "1");
+        // Tant que le module d'avant le rechargement n'est pas rétabli, on ne l'écrase pas par l'accueil par défaut.
+        if (initialActiveSetRef.current || !lastActiveAuDemarrageRef.current) sessionStorage.setItem("compta_last_active", active);
+      }
+    } catch (e) {}
+  }, [platformLanding, active]);
   const [platformStats, setPlatformStats] = useState(null);
   const [showCreateCompanyForm, setShowCreateCompanyForm] = useState(false);
   const [newCompanyName, setNewCompanyName] = useState("");
@@ -550,14 +569,35 @@ function App() {
       if (val && val.id !== tabIdRef.current) setIsDuplicateTab(true);
     };
     window.addEventListener("storage", onStorage);
+    // Rechargement ou fermeture de la page : on libère le verrou tout de suite. Sans cela, le verrou restait
+    // actif jusqu'à 5 secondes et la page rechargée se prenait pour un second onglet (écran « déjà ouvert » à tort).
+    const releaseOnLeave = () => { const c = readOwner(); if (c && c.id === tabIdRef.current) { try { localStorage.removeItem(KEY); } catch (e) {} } };
+    window.addEventListener("pagehide", releaseOnLeave);
     return () => {
       clearInterval(heartbeat);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pagehide", releaseOnLeave);
       const current = readOwner();
       if (current && current.id === tabIdRef.current) localStorage.removeItem(KEY);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Reprise automatique : si le propriétaire du verrou n'a pas battu son pouls (toutes les 2 s) pendant plus de 3 s,
+  // son onglet est fermé ou rechargé : on prend la place sans rien demander. Un vrai second onglet, lui, garde l'écran.
+  useEffect(() => {
+    if (!isDuplicateTab) return;
+    const KEY = "compta-plus-active-tab";
+    const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } };
+    const first = read();
+    const t = setTimeout(() => {
+      const now = read();
+      if (!now || (first && now.id === first.id && now.ts === first.ts)) {
+        try { localStorage.setItem(KEY, JSON.stringify({ id: tabIdRef.current, ts: Date.now() })); } catch (e) {}
+        setIsDuplicateTab(false);
+      }
+    }, 3200);
+    return () => clearTimeout(t);
+  }, [isDuplicateTab]);
   const takeOverTab = () => {
     localStorage.setItem("compta-plus-active-tab", JSON.stringify({ id: tabIdRef.current, ts: Date.now() }));
     setIsDuplicateTab(false);
@@ -975,13 +1015,14 @@ function App() {
               const { v, data, reset: loadReset } = unwrapVersioned(JSON.parse(res.value));
               knownResetRef.current[category] = loadReset || null;
               resetAtLoad[category] = loadReset || null;
-              // Migration : les régimes IVA/TVA ne sont plus proposés ; ils passent sur « aucune taxe ».
-              // Le compte de taxe collectée passe du 445 au 405 (T.C.A. à payer, Plan comptable national).
+              // Migration : les anciens régimes de taxe ne sont plus proposés ; ils passent sur « aucune taxe ».
+              // Plan : les entreprises existantes restent sur le plan actuel (445 / 4456).
               const migreParametres = (d) => {
                 if (!d) return d;
                 let r = d;
                 if (r.taxSystem === "tva" || r.taxSystem === "iva") r = { ...r, taxSystem: "aucune" };
-                if (r.taxAccount === "445") r = { ...r, taxAccount: "405" };
+                if (r.taxAccount !== "445") r = { ...r, taxAccount: "445" };
+                if (!r.planComptable || (r.planComptable === "pcn" && !PCN_DISPONIBLE)) r = { ...r, planComptable: "actuel" };
                 return r;
               };
               const migratedData = category === "settings" ? migreParametres(data) : data;
@@ -1105,7 +1146,9 @@ function App() {
           // le module demandé plutôt que sur le tableau de bord par défaut.
           try {
             const jumpTo = sessionStorage.getItem("compta_jump_to_module");
+            const lastActive = lastActiveAuDemarrageRef.current; // module où l'on était avant un rechargement
             if (jumpTo) { setActive(jumpTo); sessionStorage.removeItem("compta_jump_to_module"); }
+            else if (lastActive && sessionStorage.getItem("compta_landing_left") === "1") setActive(lastActive);
           } catch (e) {}
         }
         setCompanyHasPin(!!membership.hasSecurityPin);
@@ -1255,12 +1298,12 @@ function App() {
   useEffect(() => {
     if (!loaded || !loadedCategoriesRef.current.accounts) return;
     if (!accounts.some((a) => a.code === "5112")) {
-      setAccounts((prev) => (prev.some((a) => a.code === "5112") ? prev : [...prev, { code: "5112", name: "Chèques à encaisser", type: "Actif" }]));
+      if (!(planComptableCourant() !== "actuel")) setAccounts((prev) => (prev.some((a) => a.code === "5112") ? prev : [...prev, { code: "5112", name: "Chèques à encaisser", type: "Actif" }]));
     }
     // Comptes utilisés par la Gestion avancée (acomptes 419, notes de frais 421, avoirs fournisseurs 409).
     const missingBz = BZ_ACCOUNTS.filter((b) => !accounts.some((a) => a.code === b.code));
     if (missingBz.length > 0) {
-      setAccounts((prev) => [...prev, ...missingBz.filter((b) => !prev.some((a) => a.code === b.code))]);
+      if (!(planComptableCourant() !== "actuel")) setAccounts((prev) => [...prev, ...missingBz.filter((b) => !prev.some((a) => a.code === b.code))]);
     }
   }, [loaded, accounts]);
 
@@ -1601,7 +1644,12 @@ function App() {
   }, [loaded]);
 
   const balances = useMemo(() => computeBalances(accounts, entries), [accounts, entries]);
+  setComptesUtilises(entries); // continuité des anciens codes (voir 73)
   const kpis = useMemo(() => computeKpis(accounts, balances), [accounts, balances]);
+  // Alerte : caisse au solde négatif (une caisse physique ne peut pas l'être : sortie sans fonds ou date erronée).
+  // (sans useMemo : le plan comptable est fixé par un effet après le premier rendu, un cache garderait l'ancien plan)
+  const caissesNegatives = accounts.filter((a) => estCompteCaisse(a.code) && (balances[a.code] || 0) < -0.004).map((a) => ({ code: a.code, name: a.name, solde: balances[a.code] || 0 }));
+
 
   const chartData = useMemo(() => {
     const byMonth = {};
@@ -1672,7 +1720,7 @@ function App() {
       const jour = (e.date || "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) return;
       (e.lines || []).forEach((l) => {
-        if (l.account !== "512" && l.account !== "530") return;
+        if (!estCompteTresorerie(l.account)) return;
         parJour[jour] = (parJour[jour] || 0) + Number(l.debit || 0) - Number(l.credit || 0);
       });
     });
@@ -2695,6 +2743,21 @@ function App() {
             {espace === "ecole" ? "Tableau de bord de l'établissement" : "Tableau de bord"}
           </button>
           )}
+          {!allowedModuleIds && (ESPACES_METIER.includes(espace) || espace === "impex") && (
+          <button
+            data-testid="menu-vue-financiere"
+            onClick={() => { setActive("vueFinanciere"); setMobileMenuOpen(false); }}
+            className="w-full flex items-center gap-3 px-5 py-3 text-sm transition-colors"
+            style={{
+              background: active === "vueFinanciere" ? "#1F3358" : "transparent",
+              color: active === "vueFinanciere" ? "#EFE9DD" : "#AEB8CE",
+              borderLeft: active === "vueFinanciere" ? "3px solid #C9A24B" : "3px solid transparent",
+            }}
+          >
+            <LayoutDashboard size={16} />
+            Vue d'ensemble financière
+          </button>
+          )}
           {!allowedModuleIds && groupId && isGroupOwner && (
           <button
             onClick={() => { setActive("groupdashboard"); setMobileMenuOpen(false); }}
@@ -2869,7 +2932,7 @@ function App() {
           </div>
         ) : (
         <>
-        {active === "dashboard" && (
+        {(active === "dashboard" || active === "vueFinanciere") && (
           <Dashboard
             kpis={kpis}
             chartData={chartData}
@@ -2890,6 +2953,7 @@ function App() {
             tresorerieJour={tresorerieJour}
             ventesJour={ventesJour}
             chargesRepartition={chargesRepartition}
+            caissesNegatives={caissesNegatives}
           />
         )}
         {active === "groupdashboard" && groupId && isGroupOwner && (

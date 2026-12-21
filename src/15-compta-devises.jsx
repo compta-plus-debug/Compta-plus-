@@ -1,6 +1,8 @@
 // ═══ MODULE ═══
 // @module Compta devises
 // @depends CURRENCIES, fmt, isFutureDate, isLocked, todayStr, uid, useMemo, useState
+//   compteOperation
+//   compteEcriture, compteDef
 // @exports DevisesPanel, FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT, FX_USD_ACCOUNT, fmtFx, fmtRate, fxDocs
 //   fxRateOn, fxcCostOut, fxcPosition
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -12,8 +14,8 @@
 // de la part réglée est constatée en écart de change RÉALISÉ (766 gain / 666 perte).
 // L'écart latent (créances et dettes encore ouvertes) est ESTIMÉ à un taux choisi mais
 // n'est PAS comptabilisé : sa comptabilisation dépend d'une règle à valider par l'expert.
-const FX_GAIN_ACCOUNT = { code: "766", name: "Gains de change", type: "Produit" };
-const FX_LOSS_ACCOUNT = { code: "666", name: "Pertes de change", type: "Charge" };
+const FX_GAIN_ACCOUNT = { get code() { return compteEcriture("766"); }, get name() { return compteDef({ code: "766", name: "Gains de change", type: "Produit" }).name; }, type: "Produit" };
+const FX_LOSS_ACCOUNT = { get code() { return compteEcriture("666"); }, get name() { return compteDef({ code: "666", name: "Pertes de change", type: "Charge" }).name; }, type: "Charge" };
 const fxR2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 function fxRateOn(rates, currency, date) {
   let best = null;
@@ -59,8 +61,8 @@ function fxBuildOpenEntry({ kind, currency, amount, rate, party, ref, date, coun
   const base = fxR2(amount * rate);
   const id = uid();
   const lines = kind === "creance"
-    ? [{ account: "411", debit: base, credit: 0 }, { account: counterAccount, debit: 0, credit: base }]
-    : [{ account: counterAccount, debit: base, credit: 0 }, { account: "401", debit: 0, credit: base }];
+    ? [{ account: compteOperation("clients", "haiti"), debit: base, credit: 0 }, { account: counterAccount, debit: 0, credit: base }]
+    : [{ account: counterAccount, debit: base, credit: 0 }, { account: compteOperation("fournisseurs", "local"), debit: 0, credit: base }];
   return { id, date, createdAt: new Date().toISOString(), label, lines, fx: { type: "open", docId: id, kind, currency, amount, rate, party, ref } };
 }
 function fxBuildSettleEntry(doc, foreignAmount, rate, date, cashAccount, label) {
@@ -69,10 +71,10 @@ function fxBuildSettleEntry(doc, foreignAmount, rate, date, cashAccount, label) 
   if (doc.kind === "creance") {
     lines.push({ account: cashAccount, debit: cash, credit: 0 });
     if (diff < 0) lines.push({ account: FX_LOSS_ACCOUNT.code, debit: -diff, credit: 0 });
-    lines.push({ account: "411", debit: 0, credit: carry });
+    lines.push({ account: compteOperation("clients", "haiti"), debit: 0, credit: carry });
     if (diff > 0) lines.push({ account: FX_GAIN_ACCOUNT.code, debit: 0, credit: diff });
   } else {
-    lines.push({ account: "401", debit: carry, credit: 0 });
+    lines.push({ account: compteOperation("fournisseurs", "local"), debit: carry, credit: 0 });
     if (diff < 0) lines.push({ account: FX_LOSS_ACCOUNT.code, debit: -diff, credit: 0 });
     lines.push({ account: cashAccount, debit: 0, credit: cash });
     if (diff > 0) lines.push({ account: FX_GAIN_ACCOUNT.code, debit: 0, credit: diff });
@@ -83,8 +85,8 @@ function fxBuildSettleEntry(doc, foreignAmount, rate, date, cashAccount, label) 
 // Compte en dollars (USD) : achat / vente de devises à la banque, valorisé en gourdes au coût réel
 // (coût moyen pondéré). Les montants de coût sont figés dans chaque écriture (`fxc`), donc une
 // annulation d'une opération ancienne ne réécrit pas les écritures suivantes.
-const FX_USD_ACCOUNT = { code: "5121", name: "Banque — compte en dollars (USD)", type: "Actif" };
-const FX_BANKFEE_ACCOUNT = { code: "627", name: "Frais bancaires", type: "Charge" };
+const FX_USD_ACCOUNT = { get code() { return compteOperation("banque_usd", "pays_a"); }, get name() { return compteDef({ code: "5124", name: "Banque — compte en dollars (USD)", type: "Actif" }, "pays_a").name; }, type: "Actif" };
+const FX_BANKFEE_ACCOUNT = { get code() { return compteEcriture("627"); }, get name() { return compteDef({ code: "627", name: "Frais bancaires", type: "Charge" }).name; }, type: "Charge" };
 function fxcPosition(entries) {
   let usd = 0, cost = 0;
   (entries || []).forEach((e) => {
@@ -140,7 +142,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
   const [rateForm, setRateForm] = useState({ date: today, currency: foreignList[0] || "USD", rate: "" });
   const [form, setForm] = useState({ kind: "creance", party: "", currency: foreignList[0] || "USD", amount: "", rate: "", date: today, counter: "", ref: "" });
   const [settleFor, setSettleFor] = useState(null);
-  const [settleForm, setSettleForm] = useState({ amount: "", rate: "", date: today, cash: "512" });
+  const [settleForm, setSettleForm] = useState({ amount: "", rate: "", date: today, cash: compteOperation("banque") });
   const [busy, setBusy] = useState(false);
   const [latentRates, setLatentRates] = useState({});
   const lastSubmitRef = React.useRef(0);
@@ -150,7 +152,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
   const closed = docs.filter((d) => d.remainingForeign <= 0.004);
   const realized = (entries || []).filter((e) => e.fx && e.fx.type === "settle" && fxIsActive(e)).reduce((t, e) => t + (Number(e.fx.diff) || 0), 0);
 
-  const counterAccounts = accounts.filter((a) => a.type === (form.kind === "creance" ? "Produit" : "Charge") && !["766", "666", "7816", "7817", "7815"].includes(a.code));
+  const counterAccounts = accounts.filter((a) => a.type === (form.kind === "creance" ? "Produit" : "Charge") && !["766", "666", "78174", "7817", "7815"].includes(a.code));
   const counterDefault = form.counter || (form.kind === "creance" ? (counterAccounts.find((a) => a.code === "706") || counterAccounts[0] || {}).code : (counterAccounts.find((a) => a.code === "607") || counterAccounts[0] || {}).code) || "";
   const suggestedRate = fxRateOn(rates, form.currency, form.date);
   const formRate = form.rate !== "" ? Number(form.rate) : suggestedRate;
@@ -160,14 +162,14 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
   const ensureFxAccounts = () => {
     setAccounts((prev) => {
       let next = prev;
-      [FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT].forEach((a) => { if (!next.some((x) => x.code === a.code)) next = [...next, a]; });
+      [FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT].forEach((a) => { if (!next.some((x) => x.code === a.code)) next = [...next, { ...a }]; });
       return next;
     });
   };
   const ensureUsdAccounts = (withGainLoss) => {
     setAccounts((prev) => {
       let next = prev;
-      [FX_USD_ACCOUNT, FX_BANKFEE_ACCOUNT, ...(withGainLoss ? [FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT] : [])].forEach((a) => { if (!next.some((x) => x.code === a.code)) next = [...next, a]; });
+      [FX_USD_ACCOUNT, FX_BANKFEE_ACCOUNT, ...(withGainLoss ? [FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT] : [])].forEach((a) => { if (!next.some((x) => x.code === a.code)) next = [...next, { ...a }]; });
       return next;
     });
   };
@@ -228,7 +230,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
   const sPlan = settleDoc && sAmount > 0 && sRate > 0 ? fxSettlePlan(settleDoc, sAmount, sRate) : null;
   const startSettle = (d) => {
     setSettleFor(d.docId);
-    setSettleForm({ amount: String(d.remainingForeign), rate: "", date: todayStr(), cash: "512" });
+    setSettleForm({ amount: String(d.remainingForeign), rate: "", date: todayStr(), cash: compteOperation("banque") });
   };
   const confirmSettle = () => {
     if (Date.now() - lastSubmitRef.current < 800) return;
@@ -243,7 +245,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
     const entry = fxBuildSettleEntry(settleDoc, sAmount, sRate, settleForm.date, settleForm.cash, label);
     if (settleForm.cash === FX_USD_ACCOUNT.code) {
       const cash = fxSettlePlan(settleDoc, sAmount, sRate).cash;
-      entry.fxc = usdSpend ? { type: "spend", usd: sAmount, costOut: cash } : { type: "buy", usd: sAmount, rate: sRate, cost: cash, commission: 0, source: "411" };
+      entry.fxc = usdSpend ? { type: "spend", usd: sAmount, costOut: cash } : { type: "buy", usd: sAmount, rate: sRate, cost: cash, commission: 0, source: compteOperation("clients", "etranger") };
       ensureUsdAccounts();
     }
     if (entry.fx.diff !== 0) ensureFxAccounts();
@@ -265,7 +267,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
   const inputCls = "w-full border rounded px-2 py-1.5 text-sm mt-1";
   const inputStyle = { borderColor: "#DDD6C4" };
 
-  const [chg, setChg] = useState({ type: "buy", date: today, usd: "", rate: "", account: "512", commission: "", note: "" });
+  const [chg, setChg] = useState({ type: "buy", date: today, usd: "", rate: "", account: compteOperation("banque"), commission: "", note: "" });
   const chgUsd = Number(chg.usd) || 0;
   const chgRate = chg.rate !== "" ? Number(chg.rate) : fxRateOn(rates, "USD", chg.date);
   const chgFee = Number(chg.commission) || 0;
@@ -302,7 +304,7 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
     <div className="space-y-6" data-testid="fx-panel">
       <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }} data-testid="fxc-card">
         <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Achat et vente de dollars (USD)</div>
-        <p className="text-xs mb-3" style={{ color: "#8A8370" }}>Achetez des dollars à votre banque ou à un bureau de change pour payer vos fournisseurs. Les dollars sont tenus dans un compte en dollars (5121), valorisé en {base} au coût réel payé (coût moyen). Quand vous payez un fournisseur depuis ce compte, l'écart de change est calculé contre ce coût, pas contre un taux théorique. Vos factures de vente restent en {base}, au taux que vous fixez.</p>
+        <p className="text-xs mb-3" style={{ color: "#8A8370" }}>Achetez des dollars à votre banque ou à un bureau de change pour payer vos fournisseurs. Les dollars sont tenus dans un compte en dollars ({FX_USD_ACCOUNT.code}), valorisé en {base} au coût réel payé (coût moyen). Quand vous payez un fournisseur depuis ce compte, l'écart de change est calculé contre ce coût, pas contre un taux théorique. Vos factures de vente restent en {base}, au taux que vous fixez.</p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4" data-testid="fxc-position">
           <div className="rounded p-3" style={{ background: "#F7F4EA" }}><div className="text-xs" style={{ color: "#8A8370" }}>Solde du compte en dollars</div><div className="text-base font-semibold tabular" data-testid="fxc-usd">{fmtFx(usdPos.usd, "USD")}</div></div>
           <div className="rounded p-3" style={{ background: "#F7F4EA" }}><div className="text-xs" style={{ color: "#8A8370" }}>Valeur comptable ({base})</div><div className="text-base font-semibold tabular" data-testid="fxc-cost">{fmt(usdPos.cost)}</div></div>
@@ -311,20 +313,20 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
         {canEdit && base !== "USD" && (
           <>
             <div className="flex flex-wrap gap-4 mb-3 text-sm">
-              <label className="flex items-center gap-2"><input type="radio" name="fxctype" checked={chg.type === "buy"} onChange={() => setChg({ ...chg, type: "buy", account: "512" })} data-testid="fxc-type-buy" /> Achat de dollars</label>
-              <label className="flex items-center gap-2"><input type="radio" name="fxctype" checked={chg.type === "sell"} onChange={() => setChg({ ...chg, type: "sell", account: "512" })} data-testid="fxc-type-sell" /> Vente de dollars</label>
+              <label className="flex items-center gap-2"><input type="radio" name="fxctype" checked={chg.type === "buy"} onChange={() => setChg({ ...chg, type: "buy", account: compteOperation("banque") })} data-testid="fxc-type-buy" /> Achat de dollars</label>
+              <label className="flex items-center gap-2"><input type="radio" name="fxctype" checked={chg.type === "sell"} onChange={() => setChg({ ...chg, type: "sell", account: compteOperation("banque") })} data-testid="fxc-type-sell" /> Vente de dollars</label>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <div><label className="text-xs" style={{ color: "#8A8370" }}>Date</label><input type="date" max={today} value={chg.date} onChange={(e) => setChg({ ...chg, date: e.target.value })} className={inputCls} style={inputStyle} data-testid="fxc-date" /></div>
               <div><label className="text-xs" style={{ color: "#8A8370" }}>Montant en dollars</label><input type="number" step="any" min="0" value={chg.usd} onChange={(e) => setChg({ ...chg, usd: e.target.value })} className={inputCls + " tabular"} style={inputStyle} data-testid="fxc-usd-input" /></div>
               <div><label className="text-xs" style={{ color: "#8A8370" }}>Taux ({base} pour 1 USD)</label><input type="number" step="any" min="0" value={chg.rate} placeholder={chgRate ? String(chgRate) : ""} onChange={(e) => setChg({ ...chg, rate: e.target.value })} className={inputCls + " tabular"} style={inputStyle} data-testid="fxc-rate" /></div>
-              <div><label className="text-xs" style={{ color: "#8A8370" }}>{chg.type === "buy" ? "Payé depuis" : "Reçu sur"}</label><select value={chg.account} onChange={(e) => setChg({ ...chg, account: e.target.value })} className={inputCls} style={inputStyle} data-testid="fxc-account"><option value="512">512 — Banque</option><option value="530">530 — Caisse</option></select></div>
+              <div><label className="text-xs" style={{ color: "#8A8370" }}>{chg.type === "buy" ? "Payé depuis" : "Reçu sur"}</label><select value={chg.account} onChange={(e) => setChg({ ...chg, account: e.target.value })} className={inputCls} style={inputStyle} data-testid="fxc-account"><option value={compteOperation("banque")}>{compteOperation("banque")} — Banque</option><option value={compteOperation("caisse")}>{compteOperation("caisse")} — Caisse</option></select></div>
               <div><label className="text-xs" style={{ color: "#8A8370" }}>Commission / frais ({base})</label><input type="number" step="any" min="0" value={chg.commission} onChange={(e) => setChg({ ...chg, commission: e.target.value })} className={inputCls + " tabular"} style={inputStyle} data-testid="fxc-fee" /></div>
             </div>
             <div className="mt-3"><label className="text-xs" style={{ color: "#8A8370" }}>Précision (banque, objet — facultatif)</label><input value={chg.note} maxLength={80} onChange={(e) => setChg({ ...chg, note: e.target.value })} className={inputCls} style={inputStyle} data-testid="fxc-note" /></div>
             <div className="text-xs mt-3 p-2 rounded" style={{ background: "#FAF8F1", color: "#152238" }} data-testid="fxc-preview">
               {!chgPlan ? "Saisissez le montant en dollars et le taux pour voir l'écriture."
-                : chg.type === "buy" ? `Dollars acquis : ${fmtFx(chgUsd, "USD")} valorisés ${fmt(chgPlan.cost)}${chgFee > 0 ? ` + frais ${fmt(chgFee)}` : ""} · sort de ${chg.account === "530" ? "la caisse" : "la banque"} : ${fmt(chgPlan.total)}`
+                : chg.type === "buy" ? `Dollars acquis : ${fmtFx(chgUsd, "USD")} valorisés ${fmt(chgPlan.cost)}${chgFee > 0 ? ` + frais ${fmt(chgFee)}` : ""} · sort de ${chg.account === compteOperation("caisse") ? "la caisse" : "la banque"} : ${fmt(chgPlan.total)}`
                 : usdPos.usd <= 0 ? "Le compte en dollars est vide : rien à vendre."
                   : `Vente : encaissé ${fmt(chgPlan.net)}${chgFee > 0 ? ` (après frais ${fmt(chgFee)})` : ""} · coût des dollars vendus ${fmt(chgPlan.costOut)} · ${chgPlan.diff === 0 ? "aucun écart de change" : chgPlan.diff > 0 ? `gain de change de ${fmt(chgPlan.diff)}` : `perte de change de ${fmt(-chgPlan.diff)}`}`}
             </div>
@@ -513,9 +515,9 @@ function DevisesPanel({ accounts, setAccounts, entries, setEntries, settings, se
             <div>
               <label className="text-xs" style={{ color: "#8A8370" }}>{settleDoc.kind === "creance" ? "Encaissé sur" : "Payé depuis"}</label>
               <select value={settleForm.cash} onChange={(e) => setSettleForm({ ...settleForm, cash: e.target.value })} className={inputCls} style={inputStyle} data-testid="fx-settle-cash">
-                <option value="512">512 — Banque</option>
-                <option value="530">530 — Caisse</option>
-                {settleDoc.currency === "USD" && <option value={FX_USD_ACCOUNT.code}>5121 — Compte en dollars (USD)</option>}
+                <option value={compteOperation("banque")}>{compteOperation("banque")} — Banque</option>
+                <option value={compteOperation("caisse")}>{compteOperation("caisse")} — Caisse</option>
+                {settleDoc.currency === "USD" && <option value={FX_USD_ACCOUNT.code}>{FX_USD_ACCOUNT.code} — Compte en dollars (USD)</option>}
               </select>
             </div>
           </div>

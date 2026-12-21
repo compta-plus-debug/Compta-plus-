@@ -2,7 +2,9 @@
 // @module Creances et clients
 // @depends ChequeDialog, History, InvoiceSheet, Plus, RecordedStamp, X, _membership, balanceDue, fmt
 //   makeChequeRecord, normalizeClientName, rangModule, simpleEntry, todayStr, uid
+//   compteOperation
 //   useAssistedAnomalyGate, useBackNav, useBrouillon, useEffect, useState
+//   planComptableCourant
 // @exports CRMModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Provision pour créances douteuses — mêmes principes que la dépréciation de
@@ -35,8 +37,8 @@ function ProvisionsCreancesPanel({ rows, clients, setClients, entries, setEntrie
       id: uid(), date: todayStr(), createdAt: new Date().toISOString(),
       label: `${isDotation ? "Dotation" : "Reprise"} provision créance douteuse — ${row.name}`,
       lines: isDotation
-        ? [{ account: "6816", debit: delta, credit: 0 }, { account: "491", debit: 0, credit: delta }]
-        : [{ account: "491", debit: -delta, credit: 0 }, { account: "7816", debit: 0, credit: -delta }],
+        ? [{ account: compteOperation("dotations_creances"), debit: delta, credit: 0 }, { account: compteOperation("provision_creances"), debit: 0, credit: delta }]
+        : [{ account: compteOperation("provision_creances"), debit: -delta, credit: 0 }, { account: compteOperation("reprises_creances"), debit: 0, credit: -delta }],
     };
     setEntries((prev) => [...prev, entry]);
     setClients((prev) => {
@@ -72,7 +74,7 @@ function ProvisionsCreancesPanel({ rows, clients, setClients, entries, setEntrie
     const entry = {
       id: uid(), date: todayStr(), createdAt: new Date().toISOString(),
       label: `Reprise provision créance douteuse — ${row.name}`,
-      lines: [{ account: "491", debit: -delta, credit: 0 }, { account: "7816", debit: 0, credit: -delta }],
+      lines: [{ account: compteOperation("provision_creances"), debit: -delta, credit: 0 }, { account: compteOperation("reprises_creances"), debit: 0, credit: -delta }],
     };
     setEntries((prev) => [...prev, entry]);
     setClients((prev) => prev.map((c) => (normalizeClientName(c.name) === normalizeClientName(row.name) ? { ...c, doubtfulEstimate: null, doubtfulProvision: 0 } : c)));
@@ -163,10 +165,11 @@ function ProvisionsCreancesPanel({ rows, clients, setClients, entries, setEntrie
 
 function CRMModule({ setCheques, clients, setClients, invoices, setInvoices, entries, setEntries, accounts, setAccounts, planTier, recordPendingRecommendation, currentUserEmail, role, showToast, logAudit, verifyTransactionSaved, pendingApprovals, setPendingApprovals, settings }) {
   useEffect(() => {
+    if (planComptableCourant() !== "actuel") return;
     const missing = [
       { code: "491", name: "Provisions pour créances douteuses", type: "Actif" },
-      { code: "6816", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
-      { code: "7816", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
+      { code: "68174", name: "Dotations aux provisions pour créances douteuses", type: "Charge" },
+      { code: "78174", name: "Reprises sur provisions pour créances douteuses", type: "Produit" },
       { code: "654", name: "Pertes sur créances irrécouvrables", type: "Charge" },
     ].filter((a) => !accounts.some((existing) => existing.code === a.code));
     if (missing.length > 0) setAccounts((prev) => [...prev, ...missing]);
@@ -283,7 +286,7 @@ function CRMModule({ setCheques, clients, setClients, invoices, setInvoices, ent
   const lastEncaissementRef = React.useRef(0);
   const [chequeDlg, setChequeDlg] = useState(null);
   const encaisserFacture = (inv, compte, montant, cheque) => {
-    if (cheque) compte = "5112"; // chèque reçu : compte "Chèques à encaisser" jusqu'au dépôt
+    if (cheque) compte = compteOperation("cheques_a_encaisser"); // chèque reçu : compte "Chèques à encaisser" jusqu'au dépôt
     if (Date.now() - lastEncaissementRef.current < 800) return; // double-clic/double-tap ignoré
     lastEncaissementRef.current = Date.now();
     const restantInitial = balanceDue(inv);
@@ -315,7 +318,7 @@ function CRMModule({ setCheques, clients, setClients, invoices, setInvoices, ent
       const newPayments = [...(target.payments || []), { id: payId, date, createdAt: new Date().toISOString(), amount: amt, account: compte, ...(cheque ? { cheque: cheque.number } : {}) }];
       const newStatus = amt >= due ? "payée" : "partielle";
       updates.push({ id: target.id, updatedInvoice: { ...target, payments: newPayments, status: newStatus }, amt, number: target.number, payId });
-      { const ent = simpleEntry(date, `${amt < due ? "Recouvrement partiel" : "Encaissement"} ${target.number || "(sans numéro)"} — ${target.client}${cheque ? ` (chèque n° ${cheque.number})` : ""}`, compte, "411", amt); newEntries.push(ent); updates[updates.length - 1].entryId = ent.id; }
+      { const ent = simpleEntry(date, `${amt < due ? "Recouvrement partiel" : "Encaissement"} ${target.number || "(sans numéro)"} — ${target.client}${cheque ? ` (chèque n° ${cheque.number})` : ""}`, compte, compteOperation("clients", "haiti"), amt); newEntries.push(ent); updates[updates.length - 1].entryId = ent.id; }
     }
     setEntries((prev) => [...prev, ...newEntries]);
     if (cheque && setCheques && updates.length > 0) {
@@ -359,9 +362,9 @@ function CRMModule({ setCheques, clients, setClients, invoices, setInvoices, ent
     const confirmMsg = `Passer la facture ${inv.number} (${inv.client}, ${fmt(restant)}) en perte définitive ?${covered > 0 ? ` ${fmt(covered)} sera absorbé par la provision déjà constituée, ${fmt(uncovered)} passera en charge nouvelle.` : ` Aucune provision existante : ${fmt(uncovered)} passera intégralement en charge.`}`;
     if (!window.confirm(confirmMsg)) return;
     const date = todayStr();
-    const lines = [{ account: "411", debit: 0, credit: restant }];
-    if (covered > 0) lines.push({ account: "491", debit: covered, credit: 0 });
-    if (uncovered > 0) lines.push({ account: "654", debit: uncovered, credit: 0 });
+    const lines = [{ account: compteOperation("clients", "haiti"), debit: 0, credit: restant }];
+    if (covered > 0) lines.push({ account: compteOperation("provision_creances"), debit: covered, credit: 0 });
+    if (uncovered > 0) lines.push({ account: compteOperation("pertes_creances"), debit: uncovered, credit: 0 });
     const entry = { id: uid(), date, createdAt: new Date().toISOString(), label: `Perte définitive — Facture ${inv.number} (${inv.client})`, lines };
     const updatedInvoice = { ...inv, status: "perte", writeOffAt: new Date().toISOString() };
 
@@ -620,13 +623,13 @@ function CRMModule({ setCheques, clients, setClients, invoices, setInvoices, ent
                                         value={payAmounts[inv.id] || ""}
                                         onChange={(e) => setPayAmounts((p) => ({ ...p, [inv.id]: e.target.value }))}
                                         className="w-24 border rounded px-1.5 py-1 text-xs tabular" style={{ borderColor: "#DDD6C4" }} />
-                                      <button onClick={() => encaisserFacture(inv, "530", payAmounts[inv.id] || null)} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Caisse</button>
-                                      <button onClick={() => encaisserFacture(inv, "512", payAmounts[inv.id] || null)} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Banque</button>
+                                      <button onClick={() => encaisserFacture(inv, compteOperation("caisse"), payAmounts[inv.id] || null)} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Caisse</button>
+                                      <button onClick={() => encaisserFacture(inv, compteOperation("banque"), payAmounts[inv.id] || null)} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Banque</button>
                                       {role !== "Vendeur" && <button onClick={() => setChequeDlg({ id: inv.id })} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Chèque</button>}
                                       {chequeDlg && chequeDlg.id === inv.id && (
                                         <ChequeDialog title="Chèque reçu du client" partyLabel="Client" party={inv.client} askAmount amountDefault={payAmounts[inv.id] || restant}
                                           onClose={() => setChequeDlg(null)}
-                                          onConfirm={(cq, amt) => { setChequeDlg(null); encaisserFacture(inv, "5112", amt, cq); }} />
+                                          onConfirm={(cq, amt) => { setChequeDlg(null); encaisserFacture(inv, compteOperation("cheques_a_encaisser"), amt, cq); }} />
                                       )}
                                     </div>
                                   </td>
@@ -809,7 +812,7 @@ function ClientHistoryModal({ clientName, invoices, onClose }) {
     const invNum = inv.number || `#${inv.id}`;
     timeline.push({ key: `inv-${inv.id}`, date: inv.date, kind: "achat", label: `Facture ${invNum}${inv.status === "don" ? " (don)" : ""}`, amount: inv.total, status: inv.status || "—" });
     (inv.payments || []).forEach((p) => {
-      const accountLabel = p.account === "530" ? "Caisse" : p.account === "512" ? "Banque" : (p.account || "Paiement");
+      const accountLabel = p.account === compteOperation("caisse") ? "Caisse" : p.account === compteOperation("banque") ? "Banque" : (p.account || "Paiement");
       timeline.push({ key: `pay-${p.id}`, date: p.date, kind: "paiement", label: `${accountLabel} — Facture ${invNum}`, amount: p.amount || 0 });
     });
   });

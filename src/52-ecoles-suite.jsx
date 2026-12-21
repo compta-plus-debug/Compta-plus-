@@ -1,7 +1,9 @@
 // ═══ MODULE ═══
 // @module Ecoles suite
 // @depends EC_VOCAB, Plus, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecId, ecInput, ecPastille, ecR2, ecReste
+//   cleTaxeCollectee
 //   ecRows, ecTelecharger, fmt, isLocked, todayStr, uid, useBrouillon, useState
+//   compteOperation
 // @exports EC_TRANCHES, EcolesRapports, EcolesRelances, EcolesRemises, ecAppliquerRemisesAuxNouvelles
 //   ecJoursEntre
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -89,9 +91,9 @@ function EcolesRemises({ ecole, setEcole, year, students, fees, charges, canEdit
       tva = ecR2(tva + (r.red - ht)); total4111 = ecR2(total4111 + r.red);
     });
     if (total4111 > 0) {
-      const lines = [{ account: "709", debit: ecR2(total4111 - tva), credit: 0 }];
-      if (tva > 0) lines.push({ account: "405", debit: tva, credit: 0 });
-      lines.push({ account: "4111", debit: 0, credit: total4111 });
+      const lines = [{ account: compteOperation("rabais_scolarite"), debit: ecR2(total4111 - tva), credit: 0 }];
+      if (tva > 0) lines.push({ account: cleTaxeCollectee(), debit: tva, credit: 0 });
+      lines.push({ account: compteOperation("clients_eleves"), debit: 0, credit: total4111 });
       if (typeof setAccounts === "function" && !accounts.some((a) => a.code === "709")) setAccounts((prev) => (prev.some((a) => a.code === "709") ? prev : [...prev, EC_COMPTE_REMISE]));
       setEntries((prev) => [...prev, { id: uid(), date: todayStr(), createdAt: new Date().toISOString(), label: (V.slug === "ecole" ? "Remise scolaire « " : "Remise « ") + d.label + " » — " + stuName(d.studentId), lines, kind: "ecole" }]);
     }

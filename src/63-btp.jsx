@@ -1,8 +1,10 @@
 // ═══ MODULE ═══
 // @module Btp
 // @depends EC_CSS, Plus, StatsBloc, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+//   cleTaxeCollectee, planComptableCourant
 //   ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useBrouillon
 //   useEffect, useState, cpLoadChunk
+//   compteOperation
 // @exports BtpModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc BTP et construction : clients (maîtres d'ouvrage), chantiers avec bordereau de prix (devis imprimable), avances de démarrage,
@@ -17,12 +19,17 @@
 //  • avance de démarrage reçue : Débit caisse ou banque / Crédit 4191 ;
 //  • encaissement d'une situation : Débit caisse ou banque / Crédit 411 ;
 //  • retenue de garantie libérée : Débit caisse ou banque / Crédit 4117 ;
-//  • dépense : Débit 601 matériaux, 661 main-d'œuvre, 611 sous-traitance, 622 engins et matériel loué, 618 transport, 628 autres /
+//  • dépense : Débit 6012 matériaux, 6211 main-d'œuvre, 611 sous-traitance, 6135 engins et matériel loué, 6248 transport, 628 autres /
 //    Crédit caisse, banque ou 401 (à payer) ; règlement d'une dette : Débit 401 / Crédit caisse ou banque ;
 //  • toute annulation passe une écriture inverse.
-// Les comptes 706, 4117, 4191, 601, 661, 611, 622, 618 et 628 sont à confirmer avec l'expert-comptable.
+// Les comptes 706, 4117, 4191, 6012, 6211, 611, 6135, 6248 et 628 sont à confirmer avec l'expert-comptable.
 
-const BT_DEPENSES = [["materiaux", "Matériaux", "601"], ["maindoeuvre", "Main-d'œuvre (ouvriers, journaliers)", "661"], ["soustraitance", "Sous-traitance", "611"], ["engins", "Location d'engins et de matériel", "622"], ["transport", "Transport", "618"], ["autre", "Autres frais de chantier", "628"]];
+const BT_DEPENSES = [["materiaux", "Matériaux", "6012"], ["maindoeuvre", "Main-d'œuvre (ouvriers, journaliers)", "6211"], ["soustraitance", "Sous-traitance", "611"], ["engins", "Location d'engins et de matériel", "6135"], ["transport", "Transport", "6248"], ["autre", "Autres frais de chantier", "628"]];
+// v416 — compte réel d'une nature de dépense de chantier dans le plan en vigueur.
+// Les natures liées à une clé logique passent par compteOperation ; les autres n'ont pas de compte PCN :
+// en plan actuel, on garde le code ; en PCN, rien (la dépense n'est pas enregistrée).
+const BT_CLE_NATURE = { "6012": "achats_materiaux_chantier", "611": "sous_traitance" };
+const btCompteNature = (code) => (BT_CLE_NATURE[code] ? compteOperation(BT_CLE_NATURE[code]) : (planComptableCourant() === "actuel" ? code : null));
 const BT_ETATS = [["preparation", "En préparation"], ["encours", "En cours"], ["suspendu", "Suspendu"], ["termine", "Terminé"]];
 const BT_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
@@ -30,14 +37,14 @@ const BT_COMPTES = {
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
-  "706": { name: "Travaux et prestations de services", type: "Produit" },
-  "601": { name: "Achats de matériaux de chantier", type: "Charge" },
-  "661": { name: "Main-d'œuvre de chantier", type: "Charge" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
+  "706": { name: "Prestations de services", type: "Produit" },
+  "6012": { name: "Achats de matériaux de chantier", type: "Charge" },
+  "6211": { name: "Main-d'œuvre de chantier", type: "Charge" },
   "611": { name: "Sous-traitance générale", type: "Charge" },
-  "622": { name: "Locations d'engins et de matériel", type: "Charge" },
-  "618": { name: "Transports de chantier", type: "Charge" },
-  "628": { name: "Autres frais de chantier", type: "Charge" },
+  "6135": { name: "Locations de matériel et d\'engins", type: "Charge" },
+  "6248": { name: "Transports de chantier", type: "Charge" },
+  "628": { name: "Autres charges externes", type: "Charge" },
   "512": { name: "Banque", type: "Actif" },
   "530": { name: "Caisse", type: "Actif" },
 };
@@ -201,7 +208,7 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
   const tcaRate = tcaOn ? Number(settings.taxRate) || 0 : 0;
   const nomClient = (id) => (clients.find((x) => x.id === id) || {}).name || "—";
   const nomSite = (id) => (sites.find((x) => x.id === id) || {}).name || "—";
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setBtp((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   const ajouter = (rec) => setBtp((prev) => [...(prev || []), rec]);
   const ecrire = (date, label, lines, dossierId) => {
@@ -378,8 +385,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (!(amount > 0)) { showToast("Indiquez le montant de l'avance."); return; }
     if (!verifDate(fav.date, "enregistrer cette avance")) return;
     const cpt = compteMode(fav.mode === "banque" ? "banque" : "caisse");
-    btAjouterComptes(accounts, setAccounts, [cpt, "4191"]);
-    const e = ecrire(fav.date, "Avance de démarrage — " + s.name + " (" + nomClient(s.clientId) + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: "4191", debit: 0, credit: amount }], s.id);
+    btAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients_acomptes")]);
+    const e = ecrire(fav.date, "Avance de démarrage — " + s.name + " (" + nomClient(s.clientId) + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: 0, credit: amount }], s.id);
     maj(s.id, (r) => ({ ...r, avances: [...(r.avances || []), { id: btId(), date: fav.date, amount, mode: fav.mode, entryId: e.id, status: "valide" }] }));
     setFav({ ...fav, amount: "" }); showToast("Avance de " + fmt(amount) + " enregistrée."); logAudit("BTP", "Avance reçue", s.name + " — " + fmt(amount));
   };
@@ -401,8 +408,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (!(amount > 0) || amount > due + 0.004) { showToast("Le montant doit être compris entre 0 et la retenue à libérer (" + fmt(due) + ")."); return; }
     if (!verifDate(frt.date, "enregistrer cette libération")) return;
     const cpt = compteMode(frt.mode === "banque" ? "banque" : "caisse");
-    btAjouterComptes(accounts, setAccounts, [cpt, "4117"]);
-    const e = ecrire(frt.date, "Retenue de garantie encaissée — " + s.name + " (" + nomClient(s.clientId) + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: "4117", debit: 0, credit: amount }], s.id);
+    btAjouterComptes(accounts, setAccounts, [cpt, compteOperation("retenues_garantie_clients")]);
+    const e = ecrire(frt.date, "Retenue de garantie encaissée — " + s.name + " (" + nomClient(s.clientId) + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("retenues_garantie_clients"), debit: 0, credit: amount }], s.id);
     ajouter({ type: "retrel", id: btId(), siteId: s.id, date: frt.date, amount, mode: frt.mode, entryId: e.id, status: "valide" });
     setFrt({ ...frt, amount: "" }); showToast("Retenue de garantie encaissée : " + fmt(amount) + "."); logAudit("BTP", "Retenue libérée", s.name + " — " + fmt(amount));
   };
@@ -1194,8 +1201,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (!verifDate(today, "émettre cette situation")) return;
     const number = numero("DC", sits, today);
     const n = sits.filter((x) => x.siteId === site.id).reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
-    btAjouterComptes(accounts, setAccounts, ["411", "706", ...(c.retenue > 0 ? ["4117"] : []), ...(c.recup > 0 ? ["4191"] : []), ...(c.tca > 0 ? ["405"] : [])]);
-    const e = ecrire(today, "Situation n° " + n + " " + number + " — " + site.name + " (" + nomClient(site.clientId) + ")", [{ account: "411", debit: c.net, credit: 0 }, { account: "4117", debit: c.retenue, credit: 0 }, { account: "4191", debit: c.recup, credit: 0 }, { account: "706", debit: 0, credit: c.ht }, { account: "405", debit: 0, credit: c.tca }], number);
+    btAjouterComptes(accounts, setAccounts, [compteOperation("clients", "haiti"), compteOperation("prestations_services"), ...(c.retenue > 0 ? [compteOperation("retenues_garantie_clients")] : []), ...(c.recup > 0 ? [compteOperation("clients_acomptes")] : []), ...(c.tca > 0 ? [cleTaxeCollectee()] : [])]);
+    const e = ecrire(today, "Situation n° " + n + " " + number + " — " + site.name + " (" + nomClient(site.clientId) + ")", [{ account: compteOperation("clients", "haiti"), debit: c.net, credit: 0 }, { account: compteOperation("retenues_garantie_clients"), debit: c.retenue, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: c.recup, credit: 0 }, { account: compteOperation("prestations_services"), debit: 0, credit: c.ht }, { account: cleTaxeCollectee(), debit: 0, credit: c.tca }], number);
     const id = btId();
     const lignes = site.lines.map((l) => ({ id: l.id, label: l.label, unit: l.unit, qty: l.qty, pu: l.pu, prevQty: prevQty(site, l), cumQty: cum[l.id], montant: btR2(cum[l.id] * l.pu) }));
     ajouter({ type: "sit", id, number, n, date: today, siteId: site.id, clientId: site.clientId, cum, lignes, marche: btMarche(site), cumHt: c.cumHt, prevHt: c.prevHt, ht: c.ht, tcaRate: c.tca > 0 ? tcaRate : 0, tca: c.tca, ttc: c.ttc, retPct: Number(site.retPct) || 0, retenue: c.retenue, recup: c.recup, net: c.net, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" });
@@ -1210,8 +1217,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (amount > s.reste + 0.004) { showToast("Le montant dépasse le reste à payer (" + fmt(s.reste) + ")."); return; }
     if (!verifDate(pp.date, "enregistrer cet encaissement")) return;
     const cpt = compteMode(pp.mode === "banque" ? "banque" : "caisse");
-    btAjouterComptes(accounts, setAccounts, [cpt, "411"]);
-    const e = ecrire(pp.date, "Encaissement " + x.number + " — " + nomSite(x.siteId), [{ account: cpt, debit: amount, credit: 0 }, { account: "411", debit: 0, credit: amount }], x.id);
+    btAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients", "haiti")]);
+    const e = ecrire(pp.date, "Encaissement " + x.number + " — " + nomSite(x.siteId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: amount }], x.id);
     maj(x.id, (r) => ({ ...r, payments: [...(r.payments || []), { id: btId(), date: pp.date, amount, mode: pp.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
     setPp({ ...pp, amount: "" }); showToast("Encaissement de " + fmt(amount) + " enregistré."); logAudit("BTP", "Situation encaissée", x.number + " — " + fmt(amount));
   };
@@ -1312,7 +1319,9 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (fd.mode === "apayer" && !fd.supplier.trim()) { showToast("Pour une dépense à payer plus tard, indiquez le fournisseur ou le sous-traitant."); return; }
     if (!verifDate(fd.date, "enregistrer cette dépense")) return;
     const def = BT_DEPENSES.find((x) => x[0] === fd.kind) || BT_DEPENSES[0];
-    const compte = def[2], cpt = compteMode(fd.mode);
+    const compte = btCompteNature(def[2]), cpt = compteMode(fd.mode);
+    // v416 — pas de compte dans le plan en vigueur : on n'enregistre pas (plutôt qu'un compte du plan actuel).
+    if (!compte) { showToast("Cette nature de dépense de chantier n'a pas de compte dans le plan en vigueur. Choisissez une autre nature."); return; }
     const label = fd.label.trim() || def[1];
     btAjouterComptes(accounts, setAccounts, [compte, cpt]);
     const e = ecrire(fd.date, "Chantier " + nomSite(fd.siteId) + " — " + label + (fd.supplier.trim() ? " (" + fd.supplier.trim() + ")" : ""), [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fd.siteId);
@@ -1336,8 +1345,8 @@ function BtpModule({ suppliers, btp, setBtp, entries, setEntries, accounts, setA
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + fmt(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    btAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + nomSite(d.siteId) + " — " + d.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
+    btAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + nomSite(d.siteId) + " — " + d.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
     maj(d.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: btId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("BTP", "Dette réglée", (d.supplier || "") + " — " + fmt(amount));
   };

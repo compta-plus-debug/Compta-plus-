@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Achats
-// @depends AssistedPrincipleReminder, CheckCircle2, ChequeDialog, History, Pencil
+// @depends codeAffiche, AssistedPrincipleReminder, CheckCircle2, ChequeDialog, History, Pencil
+//   cleTaxeDeductible, compteOperation, confirmerSortieSoldeNegatif
 //   PendingRecommendationsBanner, Plus, RecordedStamp, RotateCcw, TAX_SYSTEMS, Trash2, X
 //   _membership, cleanSuggestionLabel, detectAmountAnomaly, detectDuplicateAnomaly
 //   detectRareAccountAnomaly, fmt, isFutureDate, isLocked, makeChequeRecord, normalizeClientName
@@ -91,11 +92,11 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
   useBackNav(tab, setTab, "achats");
   const chargeAccounts = accounts.filter((a) => a.type === "Charge");
   const accountName = (code) => accounts.find((a) => a.code === code)?.name || code;
-  const [form, setForm] = useBrouillon("achat-form", {
+  const [form, setForm] = useBrouillon("achat-form-v2", {
     date: todayStr(),
     supplierId: suppliers[0]?.id,
     label: "",
-    account: chargeAccounts[0]?.code,
+    account: "",
     amount: "",
     paymentMode: "credit", // caisse | banque | credit
   });
@@ -105,9 +106,12 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
   // réelle (choisir l'élément déjà affiché ne déclenche aucun changement) -> achat enregistré
   // sous « Fournisseur ». On remplit donc la valeur par défaut dès que la liste existe.
   const effSupplierId = form.supplierId || suppliers[0]?.id;
-  const effAccount = form.account || chargeAccounts[0]?.code;
+  // Aucun compte de charge par défaut : le premier compte de la liste (7071 Marchandises) recevait
+  // les loyers et autres achats divers sans que l'utilisateur le choisisse. Il faut le saisir.
+  // Un achat de marchandise a son compte calculé à part : il n'est jamais écrit dans le formulaire,
+  // sinon il restait en place au retour sur « achat simple » (loyer enregistré en 7071).
   useEffect(() => {
-    setForm((prev) => (prev.supplierId && prev.account) ? prev : { ...prev, supplierId: prev.supplierId || suppliers[0]?.id, account: prev.account || chargeAccounts[0]?.code });
+    setForm((prev) => (prev.supplierId) ? prev : { ...prev, supplierId: suppliers[0]?.id });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suppliers, accounts]);
   // Fondation pour la future méthode de valorisation du stock (coût moyen pondéré) :
@@ -128,9 +132,14 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
   const [retType, setRetType] = useState("");
   const RET_TYPES = { service: { rate: 10, label: "Prestation de services — prestataire établi en Haïti non soumis aux états financiers (art. 96) : 10 %", short: "Prestation de services (art. 96)" }, licence: { rate: 20, label: "Licence, brevet, marque, procédé de fabrication (art. 96-2) : 20 %", short: "Licence / marque / brevet (art. 96-2)" }, etranger: { rate: 20, label: "Prestation de services payée à un bénéficiaire résidant hors d'Haïti (art. 97) : 20 %", short: "Bénéficiaire hors d'Haïti (art. 97)" } };
   const [purchaseKind, setPurchaseKind] = useState("simple"); // "simple" | "marchandise"
+  const [purchaseProvenance, setPurchaseProvenance] = useState("local"); // local = groupe A, importe = groupe B
   const [purchaseLines, setPurchaseLines] = useState([]); // [{ productId, qty, unitCost }]
   const [purchaseProductPick, setPurchaseProductPick] = useState("");
   const [purchaseFreight, setPurchaseFreight] = useState(""); // frais d'approche (transport, douane, manutention) répartis dans le coût des produits
+  const [editingPurchaseId, setEditingPurchaseId] = useState(null);
+  const effAccount = purchaseKind === "marchandise" && !editingPurchaseId
+    ? compteOperation(settings.stockValuationMethod === "actif" ? "stock_marchandises" : "achats_marchandises", purchaseProvenance === "importe" ? "B" : "A")
+    : form.account || "";
   const merchandiseProducts = (products || []).filter((p) => p.type === "marchandise");
   const purchaseLinesTotal = purchaseLines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitCost || 0), 0);
   const purchaseFreightNum = Math.max(0, Number(purchaseFreight) || 0);
@@ -149,7 +158,8 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
     const product = merchandiseProducts.find((p) => String(p.id) === String(purchaseProductPick));
     if (!product) return;
     if (purchaseLines.some((l) => l.productId === product.id)) { showToast("Ce produit est déjà dans la liste — modifiez la ligne existante."); return; }
-    setPurchaseLines((prev) => [...prev, { productId: product.id, qty: "1", unitCost: product.costPrice || "" }]);
+    // Coût unitaire laissé vide : le coût moyen actuel n'est pas le prix payé au fournisseur.
+    setPurchaseLines((prev) => [...prev, { productId: product.id, qty: "1", unitCost: "" }]);
     setPurchaseProductPick("");
   };
   const updatePurchaseLine = (productId, field, value) => {
@@ -158,10 +168,9 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
   const removePurchaseLine = (productId) => setPurchaseLines((prev) => prev.filter((l) => l.productId !== productId));
   useEffect(() => {
     if (purchaseKind === "marchandise") {
-      const account = settings.stockValuationMethod === "actif" ? "370" : "607";
-      setForm((prev) => ({ ...prev, amount: purchaseGrandTotal > 0 ? String(Math.round(purchaseGrandTotal * 100) / 100) : "", account }));
+      setForm((prev) => ({ ...prev, amount: purchaseGrandTotal > 0 ? String(Math.round(purchaseGrandTotal * 100) / 100) : "" }));
     }
-  }, [purchaseKind, purchaseGrandTotal, settings.stockValuationMethod]);
+  }, [purchaseKind, purchaseGrandTotal]);
   // Applique la réception aux produits concernés : quantité en stock augmentée, et
   // coût moyen pondéré recalculé — (ancien stock × ancien coût + qté reçue × coût
   // reçu) ÷ (ancien stock + qté reçue). Un stock à 0 ou négatif prend simplement le
@@ -189,7 +198,6 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
       return { ...p, stock: newStock, costPrice: newCost };
     }));
   };
-  const [editingPurchaseId, setEditingPurchaseId] = useState(null);
   const [editingSupplierId, setEditingSupplierId] = useState(null);
   const [achatFrom, setAchatFrom] = useState("");
   const [achatTo, setAchatTo] = useState("");
@@ -231,7 +239,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
         showToast("Ajoutez au moins un produit reçu avant d'enregistrer cet achat.");
         return;
       }
-      if (purchaseLines.some((l) => !(Number(l.qty) > 0) || !(Number(l.unitCost) >= 0))) {
+      if (purchaseLines.some((l) => !(Number(l.qty) > 0) || String(l.unitCost ?? "").trim() === "" || !(Number(l.unitCost) >= 0))) {
         showToast("Chaque ligne doit avoir une quantité et un coût unitaire valides.");
         return;
       }
@@ -240,11 +248,17 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
       showToast("Renseignez un libellé et un montant valide.");
       return;
     }
+    if ((purchaseKind === "simple" || editingPurchaseId) && !effAccount) {
+      showToast("Choisissez le compte de charge (ex. loyer) avant d'enregistrer cet achat.");
+      return;
+    }
     const tcaNum = taxDeductActive ? Math.round(Math.max(0, Number(tcaDeduct) || 0) * 100) / 100 : 0;
     if (tcaNum > Number(form.amount) + 0.005) {
       showToast(`La ${taxShort} déductible ne peut pas dépasser le montant hors taxe de l'achat.`);
       return;
     }
+    // v413 — avertissement si le règlement par banque rend le compte bancaire négatif.
+    if (form.paymentMode === "banque" && !confirmerSortieSoldeNegatif(accounts, entries, compteOperation("banque"), Number(form.amount) + tcaNum, "la banque")) return;
     const amountHT = Math.round(Number(form.amount) * 100) / 100;
     const retRate = retType && RET_TYPES[retType] ? RET_TYPES[retType].rate : 0;
     const retenueSource = retRate > 0 ? Math.round(amountHT * retRate) / 100 : 0;
@@ -269,20 +283,20 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
       }
     }
     const supplier = suppliers.find((s) => s.id === Number(effSupplierId));
-    const payAccount = form.paymentMode === "caisse" ? "530" : form.paymentMode === "banque" ? "512" : "401";
-    const label = `Achat — ${form.label} (${supplier?.name || "Fournisseur"})`;
+    const payAccount = form.paymentMode === "caisse" ? compteOperation("caisse") : form.paymentMode === "banque" ? compteOperation("banque") : compteOperation("fournisseurs", "local");
+    const label =`Achat — ${form.label} (${supplier?.name || "Fournisseur"})`;
     // Écriture d'achat : sans taxe déductible, l'écriture simple d'origine ; avec taxe : charge HT + 4456 au débit, règlement du total TTC au crédit.
     const buildPurchaseEntry = () => (retenueSource > 0
       ? { date: form.date, createdAt: new Date().toISOString(), label, lines: [
           { account: effAccount, debit: amountHT, credit: 0 },
-          ...(tcaNum > 0 ? [{ account: "178", debit: tcaNum, credit: 0 }] : []),
+          ...(tcaNum > 0 ? [{ account: cleTaxeDeductible(), debit: tcaNum, credit: 0 }] : []),
           { account: payAccount, debit: 0, credit: amountTotal },
-          { account: "431", debit: 0, credit: retenueSource },
+          { account: compteOperation("charges_sociales_a_payer", "iri"), debit: 0, credit: retenueSource },
         ] }
       : tcaNum > 0
       ? { date: form.date, createdAt: new Date().toISOString(), label, lines: [
           { account: effAccount, debit: amountHT, credit: 0 },
-          { account: "178", debit: tcaNum, credit: 0 },
+          { account: cleTaxeDeductible(), debit: tcaNum, credit: 0 },
           { account: payAccount, debit: 0, credit: amountTotal },
         ] }
       : simpleEntry(form.date, label, effAccount, payAccount, Number(form.amount)));
@@ -291,6 +305,11 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
       : { amountHT: undefined, tcaDeductible: undefined, supplierInvoiceNo: (supplierInvNo || "").trim() || undefined, ...retFields };
 
     const commitPurchase = () => {
+    // Garde-fou : aucune écriture ne part avec une ligne sans compte (ex. plan PCN sans compte correspondant).
+    if (buildPurchaseEntry().lines.some((l) => !l.account)) {
+      showToast("Compte comptable introuvable pour cet achat : vérifiez le plan comptable de l'entreprise avant d'enregistrer.");
+      return;
+    }
     if (editingPurchaseId) {
       const purchaseEntry = { ...buildPurchaseEntry(), id: editingPurchaseId };
       const updatedPurchase = { ...taxFields, supplier: supplier?.name || "Fournisseur", date: form.date, label: form.label, amount: amountTotal, paymentMode: form.paymentMode, status: form.paymentMode === "credit" ? "à payer" : "payé" };
@@ -331,7 +350,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
         { category: "purchases", label: "fiche d'achat", isPresent: (arr) => arr.some((p) => p.id === purchaseId), buildNext: () => [...purchases, newPurchase] },
       ], { showToast, logAudit });
     }
-    setForm({ ...form, label: "", amount: "" });
+    setForm({ ...form, label: "", amount: "", account: "" });
     setTcaDeduct(""); setSupplierInvNo(""); setRetType("");
     setPurchaseLines([]); setPurchaseFreight(""); setPurchaseKind("simple");
     };
@@ -389,7 +408,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
       date: p.date,
       supplierId: supplier?.id ?? suppliers[0]?.id,
       label: p.label,
-      account: entries.find((e) => e.id === p.id)?.lines?.find((l) => l.debit > 0)?.account || chargeAccounts[0]?.code,
+      account: entries.find((e) => e.id === p.id)?.lines?.find((l) => l.debit > 0)?.account || "",
       amount: p.amountHT != null ? p.amountHT : p.amount,
       paymentMode: p.paymentMode,
     });
@@ -400,7 +419,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
 
   const cancelEditPurchase = () => {
     setEditingPurchaseId(null);
-    setForm({ ...form, label: "", amount: "" });
+    setForm({ ...form, label: "", amount: "", account: "" });
     setTcaDeduct(""); setSupplierInvNo(""); setRetType("");
   };
 
@@ -508,13 +527,15 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
   const payerAchat = (p, compte, cheque) => {
     if (Date.now() - lastSubmitRef.current < 800) return; // double-clic/double-tap ignoré
     lastSubmitRef.current = Date.now();
-    if (cheque) compte = "512"; // chèque émis : sort de la banque, suivi "en circulation"
+    if (cheque) compte = compteOperation("banque"); // chèque émis : sort de la banque, suivi "en circulation"
     const today = todayStr();
     if (isLocked(today, settings)) {
       showToast(`La période comptable est clôturée jusqu'au ${settings.lockDate} inclus. Impossible d'enregistrer un paiement aujourd'hui.`);
       return;
     }
-    const payEntry = simpleEntry(today, `Paiement — ${p.label} (${p.supplier})${cheque ? ` — chèque n° ${cheque.number}` : ""}`, "401", compte, p.amount);
+    // v413 — avertissement si le paiement par banque rend le compte bancaire négatif.
+    if (compte === compteOperation("banque") && !confirmerSortieSoldeNegatif(accounts, entries, compte, p.amount, "la banque")) return;
+    const payEntry = simpleEntry(today, `Paiement — ${p.label} (${p.supplier})${cheque ? ` — chèque n° ${cheque.number}` : ""}`, compteOperation("fournisseurs", "local"), compte, p.amount);
     if (cheque) payEntry.reconciled = false;
     setEntries((prev) => [...prev, payEntry]);
     setPurchases((prev) => prev.map((x) => (x.id === p.id ? { ...x, status: "payé" } : x)));
@@ -531,7 +552,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
         <div className="text-xs uppercase tracking-widest" style={{ color: "#C9A24B" }}>Module {rangModule("achat")}</div>
         <div className="display text-3xl" style={{ color: "#152238" }}>Achat et fournisseurs</div>
         <p className="text-sm mt-1" style={{ color: "#7A7460" }}>
-          Chaque achat génère automatiquement son écriture comptable (compte de charge ↔ 401/512/530).
+          Chaque achat génère automatiquement son écriture comptable (compte de charge ↔ {codeAffiche("401")}/{codeAffiche("512")}/{codeAffiche("530")}).
         </p>
       </header>
 
@@ -565,6 +586,16 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
                 className="px-3 py-1.5 rounded text-xs" style={{ background: purchaseKind === "marchandise" ? "#152238" : "#F3EFE3", color: purchaseKind === "marchandise" ? "#fff" : "#7A7460" }}>
                 Réception de marchandise (avec produits)
               </button>
+            </div>
+          )}
+          {purchaseKind === "marchandise" && !editingPurchaseId && (
+            <div className="mb-4 max-w-xs">
+              <label className="text-xs" style={{ color: "#8A8370" }}>Provenance des marchandises (compte d'achat et de stock)</label>
+              <select value={purchaseProvenance} onChange={(e) => setPurchaseProvenance(e.target.value)}
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                <option value="local">Local (marchandise achetée en Haïti)</option>
+                <option value="importe">Importé (marchandise de l'étranger)</option>
+              </select>
             </div>
           )}
           <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5 items-end">
@@ -623,6 +654,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
                   <label className="text-xs" style={{ color: "#8A8370" }}>Compte de charge</label>
                   <select value={effAccount} onChange={(e) => setForm({ ...form, account: e.target.value })}
                     className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                    <option value="">— Choisir un compte de charge —</option>
                     {chargeAccounts.map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
                   </select>
                 </div>
@@ -733,7 +765,7 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
             </select>
           </div>
           <PendingRecommendationsBanner recommendations={pendingRecommendations} module="achat" onDismiss={resolvePendingRecommendation} />
-          <AssistedPrincipleReminder planTier={planTier} text="Un achat à crédit augmente vos dettes fournisseurs (401), pas votre trésorerie — l'argent ne sort qu'au moment du règlement réel." />
+          <AssistedPrincipleReminder planTier={planTier} text={`Un achat à crédit augmente vos dettes fournisseurs (${codeAffiche("401")}), pas votre trésorerie — l'argent ne sort qu'au moment du règlement réel.`} />
           <button onClick={addPurchase} disabled={hasPendingAchat} className="flex items-center gap-2 px-4 py-2 rounded text-sm text-white mb-2" style={{ background: "#152238", opacity: hasPendingAchat ? 0.5 : 1 }}>
             {editingPurchaseId ? <CheckCircle2 size={14} /> : <Plus size={14} />}
             {editingPurchaseId ? "Enregistrer les modifications" : "Enregistrer l'achat"}
@@ -851,13 +883,13 @@ function AchatModule({ cheques, setCheques, accounts, entries, setEntries, suppl
                     <div className="flex gap-1 justify-end items-center flex-wrap">
                       {p.status === "à payer" && (
                         <>
-                          <button onClick={() => payerAchat(p, "530")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Payer (caisse)</button>
-                          <button onClick={() => payerAchat(p, "512")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Payer (banque)</button>
+                          <button onClick={() => payerAchat(p, compteOperation("caisse"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Payer (caisse)</button>
+                          <button onClick={() => payerAchat(p, compteOperation("banque"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Payer (banque)</button>
                           {role !== "Vendeur" && <button onClick={() => setChequeDlg({ id: p.id })} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Payer (chèque)</button>}
                           {chequeDlg && chequeDlg.id === p.id && (
                             <ChequeDialog title="Chèque émis au fournisseur" partyLabel="Fournisseur" party={p.supplier}
                               onClose={() => setChequeDlg(null)}
-                              onConfirm={(cq) => { setChequeDlg(null); payerAchat(p, "512", cq); }} />
+                              onConfirm={(cq) => { setChequeDlg(null); payerAchat(p, compteOperation("banque"), cq); }} />
                           )}
                         </>
                       )}

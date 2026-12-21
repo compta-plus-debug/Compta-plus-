@@ -1,8 +1,10 @@
 // ═══ MODULE ═══
 // @module Agriculture
-// @depends CURRENCIES, CURRENT_CURRENCY, EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr
+// @depends compteNature, MSG_NATURE_SANS_COMPTE, CURRENCIES, CURRENT_CURRENCY, EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr
+//   cleTaxeCollectee
 //   ecInput, ecPastille, ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr
 //   uid, useBrouillon, useState
+//   compteOperation
 // @exports AgriModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Agriculture et élevage : cultures (parcelles, campagnes, récoltes), élevage (bandes et animaux, soins, production),
@@ -14,30 +16,30 @@
 //  • achat d'intrants : Débit 6021 / Crédit caisse, banque ou 401 (à payer) ; règlement d'une dette : Débit 401 / Crédit caisse ou banque ;
 //  • facture de vente (produits, animaux vivants, services) : Débit 411 (net), 4191 (acompte imputé) / Crédit 7012 et 445 (taxe, seulement si activée) ;
 //  • acompte de commande : Débit caisse ou banque / Crédit 4191 ; encaissement : Débit caisse ou banque / Crédit 411 ;
-//  • dépense de la ferme : Débit 6022 achat d'animaux, 6132 location de terre, 6055 eau, irrigation et carburant, 6155 entretien, 6182 transport, 632 honoraires,
-//    6612 main-d'œuvre journalière, 6282 autres / Crédit caisse, banque ou 401 ;
+//  • dépense de la ferme : Débit 6022 achat d'animaux, 6132 location de terre, 60613 eau, irrigation et carburant, 6155 entretien, 62481 transport, 62261 honoraires,
+//    6212 main-d'œuvre journalière, 6282 autres / Crédit caisse, banque ou 401 ;
 //  • toute annulation passe une écriture inverse.
 // Le stock, les campagnes, les bandes, le coût de revient et la main-d'œuvre salariée imputée sont un suivi de gestion : la main-d'œuvre salariée se paie par le module
 // Salaires (aucune écriture ici), et la valeur des récoltes, du cheptel et des stocks de fin d'exercice reste à passer avec l'expert-comptable.
-// Les comptes 6021, 6022, 7012, 4191, 6055, 6132, 6155, 6182, 6282, 632 et 6612 sont à confirmer avec l'expert-comptable.
+// Les comptes 6021, 6022, 7012, 4191, 60613, 6132, 6155, 62481, 6282, 62261 et 6212 sont à confirmer avec l'expert-comptable.
 
-const AG_DEPENSES = [["main_oeuvre", "Main-d'œuvre journalière (journaliers)", "6612"], ["salarie", "Main-d'œuvre salariée imputée (déjà payée par Salaires, sans écriture)", ""], ["animaux", "Achat d'animaux", "6022"], ["veto", "Vétérinaire et agronome (honoraires)", "632"], ["terre", "Location de terre (fermage)", "6132"], ["energie", "Eau, irrigation, carburant", "6055"], ["entretien", "Entretien du matériel, clôtures et bâtiments", "6155"], ["transport", "Transport des récoltes et des animaux", "6182"], ["autre", "Autres frais", "6282"]];
+const AG_DEPENSES = [["main_oeuvre", "Main-d'œuvre journalière (journaliers)", "6212"], ["salarie", "Main-d'œuvre salariée imputée (déjà payée par Salaires, sans écriture)", ""], ["animaux", "Achat d'animaux", "6022"], ["veto", "Vétérinaire et agronome (honoraires)", "62261"], ["terre", "Location de terre (fermage)", "6132"], ["energie", "Eau, irrigation, carburant", "60613"], ["entretien", "Entretien du matériel, clôtures et bâtiments", "6155"], ["transport", "Transport des récoltes et des animaux", "62481"], ["autre", "Autres frais", "6282"]];
 const AG_ETATS_CMD = [["devis", "Devis"], ["confirmee", "Confirmée"], ["enprod", "En préparation"], ["prete", "Prête à livrer"], ["livree", "Livrée et facturée"], ["annulee", "Annulée"]];
 const AG_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
   "6021": { name: "Achats d'intrants agricoles (semences, engrais, aliments, produits vétérinaires)", type: "Charge" },
   "6022": { name: "Achats d'animaux d'élevage (poussins, alevins, reproducteurs)", type: "Charge" },
-  "6055": { name: "Eau d'irrigation, énergie et carburant agricole", type: "Charge" },
+  "60613": { name: "Eau d'irrigation, énergie et carburant agricole", type: "Charge" },
   "6132": { name: "Location de terres agricoles (fermage)", type: "Charge" },
   "6155": { name: "Entretien du matériel agricole, des clôtures et des bâtiments d'élevage", type: "Charge" },
-  "6182": { name: "Transport des récoltes et des animaux", type: "Charge" },
+  "62481": { name: "Transport des récoltes et des animaux", type: "Charge" },
   "6282": { name: "Autres frais d'exploitation agricole", type: "Charge" },
-  "632": { name: "Honoraires (vétérinaire, agronome)", type: "Charge" },
-  "6612": { name: "Main-d'œuvre agricole (journaliers)", type: "Charge" },
+  "62261": { name: "Honoraires (vétérinaire, agronome)", type: "Charge" },
+  "6212": { name: "Main-d'œuvre agricole (journaliers)", type: "Charge" },
   "7012": { name: "Ventes de produits agricoles et d'animaux d'élevage", type: "Produit" },
   "512": { name: "Banque", type: "Actif" },
   "530": { name: "Caisse", type: "Actif" },
@@ -132,7 +134,7 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
   const unitMat = (id) => (mats.find((x) => x.id === id) || {}).unit || "";
   const nomProd = (id) => (prods.find((x) => x.id === id) || {}).name || "—";
   const unitProd = (id) => (prods.find((x) => x.id === id) || {}).unit || "";
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setAgri((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   // Copie toujours à jour des données : deux clics rapides ne passent plus le contrôle des doublons avant la mise à jour de l'écran.
   const agriRef = React.useRef(agri || []);
@@ -281,8 +283,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (fa.mode === "apayer" && !fa.supplier.trim()) { showToast("Pour un achat à payer plus tard, indiquez le fournisseur."); return; }
     if (!verifDate(fa.date, "enregistrer cet achat")) return;
     const cpt = compteMode(fa.mode);
-    agAjouterComptes(accounts, setAccounts, ["6021", cpt]);
-    const e = ecrire(fa.date, "Achat " + nomMat(fa.matId) + (fa.supplier.trim() ? " — " + fa.supplier.trim() : ""), [{ account: "6021", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fa.matId);
+    agAjouterComptes(accounts, setAccounts, [compteOperation("intrants_agricoles"), cpt]);
+    const e = ecrire(fa.date, "Achat " + nomMat(fa.matId) + (fa.supplier.trim() ? " — " + fa.supplier.trim() : ""), [{ account: compteOperation("intrants_agricoles"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fa.matId);
     ajouter({ type: "achat", id: agId(), date: fa.date, matId: fa.matId, qty, amount, supplier: fa.supplier.trim(), mode: fa.mode, entryId: e.id, status: "valide", settlements: [], by: currentUserEmail || "" });
     setFa({ ...fa, qty: "", amount: "" });
     showToast("Achat enregistré : " + qty + " " + unitMat(fa.matId) + " pour " + fmt(amount) + "."); logAudit("Agriculture et élevage", "Achat d'intrant", nomMat(fa.matId) + " — " + fmt(amount));
@@ -305,8 +307,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + fmt(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    agAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (a.supplier || "fournisseur") + " — " + nomMat(a.matId), [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], a.id);
+    agAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (a.supplier || "fournisseur") + " — " + nomMat(a.matId), [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], a.id);
     maj(a.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: agId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Agriculture et élevage", "Dette réglée", (a.supplier || "") + " — " + fmt(amount));
   };
@@ -635,14 +637,14 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     const cmd = orderId ? cmds.find((c) => c.id === orderId) : null;
     const recup = cmd ? Math.min(acomptesDispo(cmd), ttc) : 0;
     const net = agR2(ttc - recup);
-    agAjouterComptes(accounts, setAccounts, ["411", "7012", ...(tca > 0 ? ["405"] : []), ...(recup > 0 ? ["4191"] : [])]);
+    agAjouterComptes(accounts, setAccounts, [compteOperation("clients", "haiti"), compteOperation("ventes_agricoles", "credit"), ...(tca > 0 ? [cleTaxeCollectee()] : []), ...(recup > 0 ? [compteOperation("clients_acomptes")] : [])]);
     const number = numero("FA", facts, date);
-    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "7012", debit: 0, credit: ht }, { account: "405", debit: 0, credit: tca }], clientId || "passage");
+    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: compteOperation("clients", "haiti"), debit: net, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: recup, credit: 0 }, { account: compteOperation("ventes_agricoles", "credit"), debit: 0, credit: ht }, { account: cleTaxeCollectee(), debit: 0, credit: tca }], clientId || "passage");
     const f = { type: "fact", id: agId(), number, date, dueDate: date, clientId: clientId || "", orderId: orderId || "", lines: lines.map((l) => ({ id: agId(), label: l.label, productId: l.productId || "", bandeId: l.bandeId || "", animalId: l.animalId || "", service: !!l.service, perte: !!l.perte, motif: l.motif || "", motifTxt: l.motifTxt || "", unit: l.unit || "", qty: l.qty, pu: l.pu })), ht, tcaRate, tca, ttc, recup, net, entryId: e.id, payments: [], status: "emise", by: currentUserEmail || "" };
     if (payNow && net > 0) {
       const cpt = compteMode(payMode === "banque" ? "banque" : "caisse");
       agAjouterComptes(accounts, setAccounts, [cpt]);
-      const pe = ecrire(date, "Encaissement " + number, [{ account: cpt, debit: net, credit: 0 }, { account: "411", debit: 0, credit: net }], f.id);
+      const pe = ecrire(date, "Encaissement " + number, [{ account: cpt, debit: net, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: net }], f.id);
       f.payments = [{ id: agId(), date, amount: net, mode: payMode === "banque" ? "banque" : "caisse", entryId: pe.id, status: "valide" }];
     }
     ajouter(f);
@@ -660,8 +662,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (!verifDate(pf.date, "enregistrer cet encaissement")) return;
     if (pf.date < f.date) { showToast("L'encaissement ne peut pas précéder la facture."); return; }
     const cpt = compteMode(pf.mode === "banque" ? "banque" : "caisse");
-    agAjouterComptes(accounts, setAccounts, [cpt, "411"]);
-    const e = ecrire(pf.date, "Encaissement " + f.number + " — " + nomClient(f.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: "411", debit: 0, credit: amount }], f.id);
+    agAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients", "haiti")]);
+    const e = ecrire(pf.date, "Encaissement " + f.number + " — " + nomClient(f.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: amount }], f.id);
     maj(f.id, (r) => ({ ...r, payments: [...(r.payments || []), { id: agId(), date: pf.date, amount, mode: pf.mode, entryId: e.id, status: "valide" }] }));
     setPf({ ...pf, amount: "" }); showToast("Encaissement de " + fmt(amount) + " enregistré."); logAudit("Agriculture et élevage", "Encaissement", f.number + " — " + fmt(amount));
   };
@@ -767,8 +769,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (amount + acomptesDispo(c) > total + 0.004) { showToast("Les acomptes ne peuvent pas dépasser le total de la commande (" + fmt(total) + ")."); return; }
     if (!verifDate(ac.date, "enregistrer cet acompte")) return;
     const cpt = compteMode(ac.mode === "banque" ? "banque" : "caisse");
-    agAjouterComptes(accounts, setAccounts, [cpt, "4191"]);
-    const e = ecrire(ac.date, "Acompte " + c.number + " — " + nomClient(c.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: "4191", debit: 0, credit: amount }], c.id);
+    agAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients_acomptes")]);
+    const e = ecrire(ac.date, "Acompte " + c.number + " — " + nomClient(c.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: 0, credit: amount }], c.id);
     maj(c.id, (r) => ({ ...r, acomptes: [...(r.acomptes || []), { id: agId(), date: ac.date, amount, mode: ac.mode, entryId: e.id, status: "valide", imputed: false }] }));
     setAc({ ...ac, amount: "" }); showToast("Acompte de " + fmt(amount) + " enregistré."); logAudit("Agriculture et élevage", "Acompte reçu", c.number + " — " + fmt(amount));
   };
@@ -994,6 +996,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (!verifDate(fd.date, "enregistrer cette dépense")) return;
     const def = AG_DEPENSES.find((x) => x[0] === fd.kind) || AG_DEPENSES[0];
     const sansEcr = !def[2];
+    const compte = sansEcr ? "" : compteNature(def[2]);
+    if (!sansEcr && !compte) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const mode = sansEcr ? "salaires" : fd.mode;
     const [ck, cid] = String(fd.cible || "").split(":");
     if (sansEcr && !fd.cible) { showToast("La main-d'œuvre salariée s'impute à une campagne ou à une bande : choisissez laquelle."); return; }
@@ -1002,7 +1006,7 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     const cpt = compteMode(mode);
     const label = fd.label.trim() || def[1];
     let e = null;
-    if (!sansEcr) { agAjouterComptes(accounts, setAccounts, [def[2], cpt]); e = ecrire(fd.date, "Ferme — " + label, [{ account: def[2], debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], "ferme"); }
+    if (!sansEcr) { agAjouterComptes(accounts, setAccounts, [compte, cpt]); e = ecrire(fd.date, "Ferme — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], "ferme"); }
     ajouter({ type: "dep", id: agId(), date: fd.date, kind: fd.kind, label, supplier: fd.supplier.trim(), amount, mode, entryId: e ? e.id : "", campId: ck === "camp" ? cid : "", bandeId: ck === "bande" ? cid : "", status: "valide", settlements: [], by: currentUserEmail || "" });
     setFd({ ...fd, label: "", amount: "", cible: "" });
     showToast("Dépense enregistrée : " + fmt(amount) + "."); logAudit("Agriculture et élevage", "Dépense de la ferme", label + " — " + fmt(amount));
@@ -1023,8 +1027,8 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + fmt(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    agAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
+    agAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
     maj(d.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: agId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Agriculture et élevage", "Dette réglée", (d.supplier || "") + " — " + fmt(amount));
   };
@@ -1104,8 +1108,9 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
   const payerAchatAnimaux = ({ bandeId, animalId, amount, pay, supplier, date, label }) => {
     const def = AG_DEPENSES.find((x) => x[0] === "animaux");
     const cpt = compteMode(pay);
-    agAjouterComptes(accounts, setAccounts, [def[2], cpt]);
-    const e = ecrire(date, "Ferme — " + label, [{ account: def[2], debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], bandeId || "ferme");
+    const compte = compteNature(def[2]);
+    agAjouterComptes(accounts, setAccounts, [compte, cpt]);
+    const e = ecrire(date, "Ferme — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], bandeId || "ferme");
     const id = agId();
     ajouter({ type: "dep", id, date, kind: "animaux", label, supplier: String(supplier || "").trim(), amount, mode: pay, entryId: e.id, bandeId: bandeId || "", animalId: animalId || "", status: "valide", settlements: [], by: currentUserEmail || "" });
     return id;
@@ -1254,6 +1259,7 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     const buy = fba.mode === "lot" && fba.buy !== "" ? agR2(fba.buy) : 0;
     if (buy < 0) { showToast("Le prix d'achat ne peut pas être négatif."); return; }
     if (buy > 0 && fba.pay === "apayer" && !fba.supplier.trim()) { showToast("Pour un achat à payer plus tard, indiquez le fournisseur."); return; }
+    if (buy > 0 && !compteNature("6022")) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const id = agId(), number = numero("EL", bandes, fba.start);
     ajouter({ type: "bande", id, number, name, species: fba.species, mode: fba.mode, start: fba.start, count0: c0, productId: fba.productId, status: "encours", by: currentUserEmail || "" });
     if (buy > 0) payerAchatAnimaux({ bandeId: id, amount: buy, pay: fba.pay, supplier: fba.supplier, date: fba.start, label: "Achat d'animaux — " + name });
@@ -1269,6 +1275,7 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (MOUV_BAISSE.includes(fmo.kind) && qty > effectif(b) + 0.0005) { showToast("Impossible : il ne reste que " + effectif(b) + " animal(aux) dans cette bande."); return; }
     const amount = fmo.kind === "achat" && fmo.amount !== "" ? agR2(fmo.amount) : 0;
     if (amount > 0 && fmo.pay === "apayer" && !fmo.supplier.trim()) { showToast("Pour un achat à payer plus tard, indiquez le fournisseur."); return; }
+    if (amount > 0 && !compteNature("6022")) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const depId = amount > 0 ? payerAchatAnimaux({ bandeId: b.id, amount, pay: fmo.pay, supplier: fmo.supplier, date: fmo.date, label: "Achat d'animaux — " + b.name }) : "";
     ajouter({ type: "mouv", id: agId(), bandeId: b.id, date: fmo.date, kind: fmo.kind, qty, note: fmo.note.trim(), depId, status: "valide", by: currentUserEmail || "" });
     setFmo({ ...fmo, qty: "", note: "", amount: "" }); showToast((AG_MOUV.find((m) => m[0] === fmo.kind) || [0, "Mouvement"])[1] + " : " + qty + " — effectif " + agQ(effectif(b) + (MOUV_BAISSE.includes(fmo.kind) ? -qty : qty)) + "."); logAudit("Agriculture et élevage", "Mouvement d'effectif", b.number + " — " + fmo.kind + " " + qty);
@@ -1293,6 +1300,7 @@ function AgriModule({ suppliers, agri, setAgri, entries, setEntries, accounts, s
     if (price < 0) { showToast("Le prix d'achat ne peut pas être négatif."); return; }
     if (price > 0 && fan.pay === "apayer" && !fan.supplier.trim()) { showToast("Pour un achat à payer plus tard, indiquez le fournisseur."); return; }
     if (price > 0 && !verifDate(fan.date, "enregistrer cet achat")) return;
+    if (price > 0 && !compteNature("6022")) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const id = agId();
     ajouter({ type: "animal", id, bandeId: b.id, tag, sex: fan.sex, birth: fan.birth, origin: fan.origin, status: "present", by: currentUserEmail || "" });
     if (price > 0) payerAchatAnimaux({ bandeId: b.id, animalId: id, amount: price, pay: fan.pay, supplier: fan.supplier, date: fan.date, label: "Achat d'animal — " + tag });

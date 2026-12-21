@@ -1,8 +1,9 @@
 // ═══ MODULE ═══
 // @module Gestion reprise et rapports
 // @depends BZ_ATT_MAX_COUNT, BzAttLink, BzCard, BzEmpty, asstApplyFix, bzDiffDays, bzExcelRead, bzFixDate
-//   bzNoAccent, bzNum, bzParseCSV, bzR, bzReadText, bzStoreAttachment, fmt, pjPickMark, todayStr
-//   uid, useMemo, useState
+//   planComptableCourant, typeParClasse
+//   bzNoAccent, bzNum, bzParseCSV, bzR, bzReadText, bzStoreAttachment, fmt, pjPickMark, todayStr, compteOperation
+//   uid, useMemo, useState, estCompteClient, estCompteVente
 // @exports BzJustificatifs, BzRapportBanque, BzReprise
 // ═══ FIN DE L'EN-TÊTE ═══
 // K:REP:START
@@ -10,6 +11,7 @@
 // Fonctions pures (testées hors navigateur). Dépendent de bzNum, bzFixDate, bzNoAccent, bzR, bzDiffDays.
 function repAccountType(code) {
   const c = String(code || "").replace(/\D/g, "");
+  if (typeof planComptableCourant === "function" && planComptableCourant() === "pcn") return typeParClasse(c);
   const two = c.slice(0, 2);
   if (c[0] === "1") return Number(two) >= 16 ? "Passif" : "Capitaux propres";
   if (c[0] === "2" || c[0] === "3") return "Actif";
@@ -214,20 +216,20 @@ function repSalesBankReport({ entries, bankLines, from, to, windowDays }) {
   (entries || []).forEach((e) => {
     if (!act(e) || !inR(e.date)) return;
     const L = e.lines || [];
-    const rev = bzR(L.filter((l) => /^70/.test(l.account)).reduce((s, l) => s + (Number(l.credit) || 0) - (Number(l.debit) || 0), 0));
+    const rev = bzR(L.filter((l) => estCompteVente(l.account)).reduce((s, l) => s + (Number(l.credit) || 0) - (Number(l.debit) || 0), 0));
     if (rev !== 0) {
       sales.count++; sales.total = bzR(sales.total + rev);
       L.forEach((l) => {
         const d = bzR((Number(l.debit) || 0) - (Number(l.credit) || 0));
-        if (d <= 0 || /^70/.test(l.account)) return;
-        if (l.account === "512") sales.banque = bzR(sales.banque + d);
-        else if (l.account === "530") sales.caisse = bzR(sales.caisse + d);
-        else if (/^411/.test(l.account)) sales.credit = bzR(sales.credit + d);
-        else if (l.account === "5112") sales.cheques = bzR(sales.cheques + d);
+        if (d <= 0 || estCompteVente(l.account)) return;
+        if (l.account === compteOperation("banque")) sales.banque = bzR(sales.banque + d);
+        else if (l.account === compteOperation("caisse")) sales.caisse = bzR(sales.caisse + d);
+        else if (estCompteClient(l.account)) sales.credit = bzR(sales.credit + d);
+        else if (l.account === compteOperation("cheques_a_encaisser")) sales.cheques = bzR(sales.cheques + d);
         else sales.autres = bzR(sales.autres + d);
       });
     }
-    const net = bzR(L.filter((l) => l.account === "512").reduce((s, l) => s + (Number(l.debit) || 0) - (Number(l.credit) || 0), 0));
+    const net = bzR(L.filter((l) => l.account === compteOperation("banque")).reduce((s, l) => s + (Number(l.debit) || 0) - (Number(l.credit) || 0), 0));
     if (net > 0) bookIn.push({ id: e.id, date: e.date, label: e.label || "", amount: net, sale: rev !== 0 });
   });
   const bankIn = (bankLines || []).filter((b) => b.amount > 0 && inR(b.date));
@@ -387,7 +389,7 @@ function BzReprise({ P }) {
                 {preview && preview.error && <div className="mt-3 text-sm p-2 rounded" style={{ background: "#FBEDE9", color: "#8A2F1F" }} data-testid="rep-error">{preview.error}</div>}
                 {preview && preview.gap !== 0 && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" style={{ color: "#152238" }}>Absorber l'écart sur le compte :
-                    <select value={balanceAcc} onChange={(e) => setBalanceAcc(e.target.value)} data-testid="rep-balance-account" className="border rounded px-2 py-1 text-xs" style={{ borderColor: "#DDD6C4" }}><option value="">— aucun (bloquer) —</option><option value="110">110 — Report à nouveau</option><option value="108">108 — Report d'ouverture</option></select>
+                    <select value={balanceAcc} onChange={(e) => setBalanceAcc(e.target.value)} data-testid="rep-balance-account" className="border rounded px-2 py-1 text-xs" style={{ borderColor: "#DDD6C4" }}><option value="">— aucun (bloquer) —</option><option value={compteOperation("report_a_nouveau", preview.gap > 0 ? "crediteur" : "debiteur")}>{compteOperation("report_a_nouveau", preview.gap > 0 ? "crediteur" : "debiteur")} — Report à nouveau</option><option value="108">108 — Report d'ouverture</option></select>
                   </div>
                 )}
               </>

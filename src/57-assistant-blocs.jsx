@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Assistant blocs
-// @depends Plus
+// @depends codeAffiche, Plus
 // @exports asstHowToBlocs, asstScanBlocs
 // ═══ FIN DE L'EN-TÊTE ═══
 // Assistant de contrôle (forfaits Assisté et Extension) — contrôles propres à chaque bloc d'activité.
@@ -37,7 +37,7 @@ function asstScanBlocs({ ecole, impex, sante, resto, hotel, transport, immo, btp
       });
     }
     const nonConst = charges.filter((c) => !c.recognized && c.dueDate && c.dueDate < asbAdd(today, -30));
-    if (nonConst.length) push({ key: "ecole-constater:all", severity: "medium", category: "ecole", title: "Échéances échues jamais constatées en comptabilité", detail: `${nonConst.length} échéance(s) (${asbG(nonConst.reduce((s, c) => s + (Number(c.amount) || 0), 0))}) sont échues depuis plus de 30 jours sans avoir été constatées : les frais scolaires ne figurent pas encore dans vos comptes (compte 4111 et produits).` });
+    if (nonConst.length) push({ key: "ecole-constater:all", severity: "medium", category: "ecole", title: "Échéances échues jamais constatées en comptabilité", detail: `${nonConst.length} échéance(s) (${asbG(nonConst.reduce((s, c) => s + (Number(c.amount) || 0), 0))}) sont échues depuis plus de 30 jours sans avoir été constatées : les frais scolaires ne figurent pas encore dans vos comptes (compte ${codeAffiche("4111")} et produits).` });
     const limite = asbAdd(today, -60);
     const parFamille = {};
     charges.filter((c) => c.dueDate && c.dueDate < limite && asbR2((Number(c.amount) || 0) - (Number(c.paid) || 0)) > 0.005).forEach((c) => { (parFamille[c.familyId] = parFamille[c.familyId] || []).push(c); });
@@ -316,7 +316,7 @@ function asstHowToBlocs(f) {
       "Si l'élève est vraiment dispensé (bourse, enfant du personnel), enregistrez une bourse dans l'onglet « Bourses et rabais » pour garder la trace de la décision.",
       "S'il n'est plus dans l'établissement, changez son statut (sorti ou renvoyé) pour qu'il ne soit plus compté actif.",
       "Si c'est normal, cliquez sur « Ignorer »."] },
-    "ecole-impaye": { why: "Une dette scolaire ancienne a de moins en moins de chances d’être payée, et elle gonfle vos créances (compte 4111).", steps: [
+    "ecole-impaye": { why: `Une dette scolaire ancienne a de moins en moins de chances d’être payée, et elle gonfle vos créances (compte ${codeAffiche("4111")}).`, steps: [
       "Ouvrez l'espace Éducation → onglet « Impayés et relances » et retrouvez la famille indiquée.",
       "Envoyez la relance (message ou lettre) et notez la date.",
       "Si la famille a payé sans que ce soit enregistré, saisissez l'encaissement dans l'onglet « Encaissements » (le reçu sera numéroté).",
@@ -364,7 +364,7 @@ function asstHowToBlocs(f) {
       "Si le client a payé, cliquez sur « Encaisser l'addition » (la date sera celle d'aujourd'hui : notez-le si le paiement date d'un autre jour).",
       "Si le client n'a jamais consommé ou est parti sans payer, cliquez sur « Annuler la commande » ; une perte réelle se traite avec votre comptable.",
       "Prenez l'habitude de clôturer les commandes avant la fermeture."] },
-    "resto-service": { why: "Le service et les pourboires sont encaissés pour le personnel : ils restent en compte 4677 (dette envers les employés) tant qu'ils ne sont pas reversés.", steps: [
+    "resto-service": { why: `Le service et les pourboires sont encaissés pour le personnel : ils restent en compte ${codeAffiche("4677")} (dette envers les employés) tant qu'ils ne sont pas reversés.`, steps: [
       "Ouvrez l'espace Restauration → onglet « Service et pourboires ».",
       "Vérifiez la liste des employés et leurs points (leur part), puis le montant prévu pour chacun.",
       "Choisissez espèces ou banque et cliquez sur « Répartir » : l'écriture est passée toute seule.",

@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Vente
-// @depends AssistedPrincipleReminder, BarcodeScannerModal, BluetoothIcon, BluetoothPrinterCard
+// @depends codeAffiche, AssistedPrincipleReminder, BarcodeScannerModal, BluetoothIcon, BluetoothPrinterCard
+//   cleTaxeCollectee, compteOperation
 //   CheckCircle2, ChequeDialog, Download, History, ImageIcon, Lock, MENTION_FRANCHISE_TCA, Minus
 //   OFL_EVT, OflPanel, Pencil, PendingRecommendationsBanner, Plus, Printer, ProductHistoryModal
 //   Receipt, RecordedStamp, RotateCcw, ScanLine, TAX_SYSTEMS, TicketBody, Trash2, X, _membership
@@ -252,7 +253,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
   const posProducts = products.filter((p) =>
     !posSearch.trim() || p.name.toLowerCase().includes(posSearch.trim().toLowerCase()) || p.code.toLowerCase().includes(posSearch.trim().toLowerCase())
   );
-  const [newProduct, setNewProduct] = useState({ code: "", name: "", price: "", costPrice: "", tva: settings.taxRate, type: "service", account: "706", stock: "", seuil: "", image: null });
+  const [newProduct, setNewProduct] = useState({ code: "", name: "", price: "", costPrice: "", tva: settings.taxRate, type: "service", account: compteOperation("prestations_services"), provenance: "local", stock: "", seuil: "", image: null });
   const [imgLoading, setImgLoading] = useState(false);
 
   const handleImageUpload = async (e) => {
@@ -557,7 +558,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     let saleEntry = null;
     let cogsEntry = null;
     let partialAmt = 0;
-    let partialAcc = partialPaymentAccount === "banque" ? "512" : "530";
+    let partialAcc = partialPaymentAccount === "banque" ? compteOperation("banque") : compteOperation("caisse");
     if (paymentMode === "don") {
       // Un don n'est pas une vente : aucun compte de produit (706/707) n'est crédité,
       // aucun encaissement n'est attendu. Seul le coût de revient des articles donnés
@@ -569,20 +570,21 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
         return sum + (Number(l.qty) || 0) * (Number(l.product.costPrice) || 0);
       }, 0);
       if (donCost > 0) {
-        const stockAccount = settings.stockValuationMethod === "actif" ? "370" : "607";
+        const stockDonParGroupe = {};
+        cartLines.forEach((l) => { if (l.product.type !== "marchandise") return; const k = l.product.provenance === "importe" ? "B" : "A"; const cpt = settings.stockValuationMethod === "actif" ? compteOperation("stock_marchandises", k) : compteOperation("achats_marchandises", k); stockDonParGroupe[cpt] = (stockDonParGroupe[cpt] || 0) + (Number(l.qty) || 0) * (Number(l.product.costPrice) || 0); });
         saleEntry = {
           id: uid(),
           invoiceId: editingInvoiceId || invId,
           date,
           createdAt: new Date().toISOString(),
           label: `Don — ${invNumber}${client ? " — " + client : ""}`,
-          lines: [{ account: "6238", debit: donCost, credit: 0 }, { account: stockAccount, debit: 0, credit: donCost }],
+          lines: [{ account: compteOperation("dons"), debit: donCost, credit: 0 }, ...Object.entries(stockDonParGroupe).filter(([, v]) => v > 0).map(([cpt, v]) => ({ account: cpt, debit: 0, credit: v }))],
         };
       } else {
         showToast("Don enregistré, mais aucune écriture comptable créée : renseignez un coût pour ces articles (Catalogue) pour valoriser les prochains dons.");
       }
     } else {
-    const payAccount = paymentMode === "caisse" ? "530" : paymentMode === "banque" ? "512" : "411";
+    const payAccount = paymentMode === "caisse" ? compteOperation("caisse") : paymentMode === "banque" ? compteOperation("banque") : compteOperation("clients", "haiti");
     // Recouvrement partiel à la vente : un versement immédiat (caisse ou banque) peut
     // être encaissé tout de suite même sur une vente à crédit, le solde restant seul
     // au compte 411 (Clients) — sans ça, une vente "à crédit" partiellement réglée sur
@@ -592,7 +594,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     // Regrouper les lignes de vente par compte pour construire une écriture équilibrée multi-lignes
     const byAccount = {};
     cartLines.forEach((l) => {
-      const acc = l.product.account;
+      const acc = l.product.type === "marchandise" ? compteOperation("ventes_marchandises", `${l.product.provenance === "importe" ? "B" : "A"}_haiti`) : l.product.account;
       byAccount[acc] = (byAccount[acc] || 0) + l.subtotal;
     });
     // La remise globale réduit proportionnellement chaque compte de produit concerné
@@ -617,7 +619,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
           ? [{ account: partialAcc, debit: partialAmt, credit: 0 }, { account: payAccount, debit: total - partialAmt, credit: 0 }]
           : [{ account: payAccount, debit: total, credit: 0 }]),
         ...Object.entries(byAccount).map(([acc, amount]) => ({ account: acc, debit: 0, credit: amount })),
-        ...(totalTax > 0 ? [{ account: settings.taxAccount || "405", debit: 0, credit: totalTax }] : []),
+        ...(totalTax > 0 ? [{ account: cleTaxeCollectee(), debit: 0, credit: totalTax }] : []),
       ],
     };
     // Sortie de stock au coût moyen pondéré — uniquement si l'entreprise a choisi la
@@ -633,6 +635,8 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
         return sum + (Number(l.qty) || 0) * (Number(l.product.costPrice) || 0);
       }, 0);
       if (cogsTotal > 0) {
+        const cogsParGroupe = {};
+        cartLines.forEach((l) => { if (l.product.type !== "marchandise") return; const cpt = compteOperation("stock_marchandises", l.product.provenance === "importe" ? "B" : "A"); cogsParGroupe[cpt] = (cogsParGroupe[cpt] || 0) + (Number(l.qty) || 0) * (Number(l.product.costPrice) || 0); });
         cogsEntry = {
           id: uid(),
           invoiceId: editingInvoiceId || invId,
@@ -640,7 +644,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
           createdAt: new Date().toISOString(),
           label: `Sortie de stock — Vente ${invNumber}`,
           kind: "cogs", // distingue cette écriture de la facturation elle-même pour le contrôle de cohérence
-          lines: [{ account: "6037", debit: cogsTotal, credit: 0 }, { account: "370", debit: 0, credit: cogsTotal }],
+          lines: [{ account: compteOperation("cout_marchandises_vendues"), debit: cogsTotal, credit: 0 }, ...Object.entries(cogsParGroupe).filter(([, v]) => v > 0).map(([cpt, v]) => ({ account: cpt, debit: 0, credit: v }))],
         };
       }
     }
@@ -875,7 +879,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
   const lastEncaissementRef = React.useRef(0);
   const [chequeDlg, setChequeDlg] = useState(null);
   const encaisserFacture = (inv, compte, montant, cheque) => {
-    if (cheque) compte = "5112"; // chèque reçu : compte "Chèques à encaisser" jusqu'au dépôt
+    if (cheque) compte = compteOperation("cheques_a_encaisser"); // chèque reçu : compte "Chèques à encaisser" jusqu'au dépôt
     if (Date.now() - lastEncaissementRef.current < 800) return; // double-clic/double-tap ignoré
     lastEncaissementRef.current = Date.now();
     const restantInitial = balanceDue(inv);
@@ -905,7 +909,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       const newPayments = [...(target.payments || []), { id: payId, date, createdAt: new Date().toISOString(), amount: amt, account: compte, ...(cheque ? { cheque: cheque.number } : {}) }];
       const newStatus = amt >= due ? "payée" : "partielle";
       updates.push({ id: target.id, updatedInvoice: { ...target, payments: newPayments, status: newStatus }, amt, number: target.number, payId });
-      { const ent = simpleEntry(date, `${amt < due ? "Encaissement partiel" : "Encaissement"} ${target.number} — ${target.client}${cheque ? ` (chèque n° ${cheque.number})` : ""}`, compte, "411", amt); newEntries.push(ent); updates[updates.length - 1].entryId = ent.id; }
+      { const ent = simpleEntry(date, `${amt < due ? "Encaissement partiel" : "Encaissement"} ${target.number} — ${target.client}${cheque ? ` (chèque n° ${cheque.number})` : ""}`, compte, compteOperation("clients", "haiti"), amt); newEntries.push(ent); updates[updates.length - 1].entryId = ent.id; }
     }
     setEntries((prev) => [...prev, ...newEntries]);
     if (cheque && setCheques && updates.length > 0) {
@@ -935,7 +939,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       showToast("Seul un administrateur peut annuler une facture validée.");
       return;
     }
-    if ((inv.payments || []).some((p) => p.account === "avoir" || p.account === "419")) {
+    if ((inv.payments || []).some((p) => p.account === "avoir" || p.account === compteOperation("clients_avances"))) {
       showToast("Cette facture a un avoir ou un acompte imputé : elle ne peut plus être annulée directement (les écritures d'avoir/acompte seraient contrepassées deux fois). Corrigez-la par un avoir complémentaire.");
       return;
     }
@@ -969,7 +973,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
     ]);
     // Contrepasse aussi les encaissements/paiements partiels déjà reçus sur cette facture
     (inv.payments || []).forEach((p) => {
-      const paymentReversal = simpleEntry(today, `Annulation encaissement ${inv.number}`, "411", p.account, p.amount);
+      const paymentReversal = simpleEntry(today, `Annulation encaissement ${inv.number}`, compteOperation("clients", "haiti"), p.account, p.amount);
       newReversals.push(paymentReversal);
       setEntries((prev) => [...prev, paymentReversal]);
     });
@@ -1005,7 +1009,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       showToast("Un vendeur ne peut pas modifier une facture déjà enregistrée — contactez un administrateur.");
       return;
     }
-    if ((inv.payments || []).some((p) => p.account === "avoir" || p.account === "419")) {
+    if ((inv.payments || []).some((p) => p.account === "avoir" || p.account === compteOperation("clients_avances"))) {
       showToast("Cette facture a un avoir ou un acompte imputé : elle ne peut plus être modifiée. Émettez un avoir complémentaire si besoin.");
       return;
     }
@@ -1120,20 +1124,20 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
       showToast("Article ajouté au catalogue.");
       logAudit("Vente", "Ajout article", `${base.code} — ${base.name}`);
     }
-    setNewProduct({ code: "", name: "", price: "", tva: settings.taxRate, type: "service", account: "706", stock: "", seuil: "", image: null });
+    setNewProduct({ code: "", name: "", price: "", tva: settings.taxRate, type: "service", account: compteOperation("prestations_services"), provenance: "local", stock: "", seuil: "", image: null });
   };
 
   const startEditProduct = (p) => {
     setEditingProductId(p.id);
     setNewProduct({
-      code: p.code, name: p.name, price: p.price, costPrice: p.costPrice ?? "", tva: p.tva, type: p.type, account: p.account,
+      code: p.code, name: p.name, price: p.price, costPrice: p.costPrice ?? "", tva: p.tva, type: p.type, account: p.account, provenance: p.provenance || "local",
       stock: p.stock ?? "", seuil: p.seuil ?? "", prixPlancher: p.prixPlancher ?? "", image: productImages[p.id] ?? null,
     });
   };
 
   const cancelEditProduct = () => {
     setEditingProductId(null);
-    setNewProduct({ code: "", name: "", price: "", costPrice: "", tva: settings.taxRate, type: "service", account: "706", stock: "", seuil: "", image: null });
+    setNewProduct({ code: "", name: "", price: "", costPrice: "", tva: settings.taxRate, type: "service", account: compteOperation("prestations_services"), provenance: "local", stock: "", seuil: "", image: null });
   };
 
   const deleteProduct = (id) => {
@@ -1154,7 +1158,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
         <div className="text-xs uppercase tracking-widest" style={{ color: "#C9A24B" }}>Module {rangModule("vente")}</div>
         <div className="display text-3xl" style={{ color: "#152238" }}>Vente — POS et facturation</div>
         <p className="text-sm mt-1" style={{ color: "#7A7460" }}>
-          Chaque vente génère automatiquement sa facture et son écriture comptable (compte 706/707).
+          Chaque vente génère automatiquement sa facture et son écriture comptable (compte {codeAffiche("706")}/{codeAffiche("707")}).
         </p>
       </header>
 
@@ -1529,7 +1533,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
               </div>
             )}
             <PendingRecommendationsBanner recommendations={pendingRecommendations} module="vente" onDismiss={resolvePendingRecommendation} />
-            <AssistedPrincipleReminder planTier={planTier} text={paymentMode === "credit" ? "Une vente à crédit augmente les Comptes clients (411), pas la caisse — l'argent n'est encaissé que plus tard, au règlement." : "Une vente au comptant augmente directement la caisse ou la banque du montant encaissé, en contrepartie du chiffre d'affaires (706/707)."} />
+            <AssistedPrincipleReminder planTier={planTier} text={paymentMode === "credit" ? `Une vente à crédit augmente les Comptes clients (${codeAffiche("411")}), pas la caisse — l'argent n'est encaissé que plus tard, au règlement.` : `Une vente au comptant augmente directement la caisse ou la banque du montant encaissé, en contrepartie du chiffre d'affaires (${codeAffiche("706")}/${codeAffiche("707")}).`} />
             <button onClick={validateSale} disabled={hasPendingVente || saleBusy} data-pos="validate" className="w-full py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: (hasPendingVente || saleBusy) ? 0.5 : 1 }}>
               {saleBusy ? "Enregistrement en cours…" : (editingInvoiceId ? "Enregistrer les modifications" : "Valider la vente")}
             </button>
@@ -1609,13 +1613,13 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
                     <div className="flex gap-1 justify-end items-center">
                       {inv.status !== "payée" && inv.status !== "annulée" && inv.status !== "don" && inv.status !== "perte" && (
                         <>
-                          <button onClick={() => encaisserFacture(inv, "530")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Encaisser (caisse)</button>
-                          <button onClick={() => encaisserFacture(inv, "512")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Encaisser (banque)</button>
+                          <button onClick={() => encaisserFacture(inv, compteOperation("caisse"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Encaisser (caisse)</button>
+                          <button onClick={() => encaisserFacture(inv, compteOperation("banque"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Encaisser (banque)</button>
                           {role !== "Vendeur" && <button onClick={() => setChequeDlg({ id: inv.id })} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Encaisser (chèque)</button>}
                           {chequeDlg && chequeDlg.id === inv.id && (
                             <ChequeDialog title="Chèque reçu du client" partyLabel="Client" party={inv.client} askAmount amountDefault={balanceDue(inv)}
                               onClose={() => setChequeDlg(null)}
-                              onConfirm={(cq, amt) => { setChequeDlg(null); encaisserFacture(inv, "5112", amt, cq); }} />
+                              onConfirm={(cq, amt) => { setChequeDlg(null); encaisserFacture(inv, compteOperation("cheques_a_encaisser"), amt, cq); }} />
                           )}
                         </>
                       )}
@@ -1671,7 +1675,7 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
                         <div>Mode de paiement : {inv.paymentMode === "caisse" ? "Caisse" : inv.paymentMode === "banque" ? "Banque" : inv.paymentMode === "don" ? "Don" : "Crédit"}</div>
                         {(inv.payments || []).length > 0 && (
                           <div className="mt-1">
-                            Paiements reçus : {inv.payments.map((p) => `${fmt(p.amount)} le ${p.date} (${p.account === "530" ? "caisse" : p.account === "5112" ? `chèque n° ${p.cheque || "—"}` : "banque"})`).join(", ")}
+                            Paiements reçus : {inv.payments.map((p) => `${fmt(p.amount)} le ${p.date} (${p.account === compteOperation("caisse") ? "caisse" : p.account === compteOperation("cheques_a_encaisser") ? `chèque n° ${p.cheque || "—"}` : "banque"})`).join(", ")}
                             {inv.status !== "payée" && <span> — reste dû : {fmt(balanceDue(inv))}</span>}
                           </div>
                         )}
@@ -1997,12 +2001,22 @@ function VenteModule({ clients, setClients, setCheques, accounts, entries, setEn
             </div>
             <div>
               <label className="text-xs" style={{ color: "#8A8370" }}>Type</label>
-              <select value={newProduct.type} onChange={(e) => setNewProduct({ ...newProduct, type: e.target.value, account: e.target.value === "service" ? "706" : "707" })}
+              <select value={newProduct.type} onChange={(e) => setNewProduct({ ...newProduct, type: e.target.value, account: e.target.value === "service" ? compteOperation("prestations_services") : compteOperation("ventes_marchandises", "haiti") })}
                 className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
                 <option value="service">Service</option>
                 <option value="marchandise">Marchandise</option>
               </select>
             </div>
+            {newProduct.type === "marchandise" && (
+              <div>
+                <label className="text-xs" style={{ color: "#8A8370" }}>Provenance (compte de vente et de stock)</label>
+                <select value={newProduct.provenance || "local"} onChange={(e) => setNewProduct({ ...newProduct, provenance: e.target.value })}
+                  className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                  <option value="local">Local (marchandise achetée en Haïti)</option>
+                  <option value="importe">Importé (marchandise de l'étranger)</option>
+                </select>
+              </div>
+            )}
             {newProduct.type === "marchandise" && (
               <>
                 <div>

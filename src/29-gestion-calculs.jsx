@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Gestion calculs
 // @depends X, pjStep, supabase, uid
+//   cleTaxeCollectee, cleTaxeDeductible, compteOperation
 // @exports BZ_ACCOUNTS, BZ_ATT_MAX_COUNT, BZ_ST_BUCKET, BZ_ST_MAX_COUNT, BZ_ST_TOTAL, bzAddDays, bzAging
 //   bzAlerts, bzApplyCreditToInvoice, bzBudgetActuals, bzBuildCreditInvoice, bzCalcLines
 //   bzCreditNoteEntry, bzDepositLeft, bzDiffDays, bzExcelRead, bzFixDate, bzForecast, bzInvBalance
@@ -20,6 +21,7 @@
 // ============================================================================
 const BZ_ACCOUNTS = [
   { code: "658", name: "Pertes sur stocks (péremption, casse)", type: "Charge" },
+  { code: "4191", name: "Clients — Avances et acomptes reçus", type: "Passif" },
   { code: "419", name: "Clients — Avances et acomptes reçus", type: "Passif" },
   { code: "421", name: "Personnel — Rémunérations dues (notes de frais)", type: "Passif" },
   { code: "409", name: "Fournisseurs débiteurs (avoirs à recevoir)", type: "Actif" },
@@ -58,7 +60,7 @@ function bzCalcLines(rawLines, products, taxActive) {
     const subtotal = bzR(qty * price);
     const tva = p ? Number(p.tva) || 0 : Number(l.tva) || 0;
     const taxAmount = taxActive ? bzR(subtotal * tva / 100) : 0;
-    return { productId: p ? p.id : null, name: p ? p.name : (l.name || l.desc || "Prestation"), qty, price, discountPct: 0, discountAmt: 0, subtotal, tva, taxAmount, type: p ? p.type : "service", account: p ? p.account : (l.account || "706") };
+    return { productId: p ? p.id : null, name: p ? p.name : (l.name || l.desc || "Prestation"), qty, price, discountPct: 0, discountAmt: 0, subtotal, tva, taxAmount, type: p ? p.type : "service", account: p ? p.account : (l.account || compteOperation("prestations_services")) };
   }).filter((l) => l.qty > 0);
   const totalHT = bzR(lines.reduce((s, l) => s + l.subtotal, 0));
   const totalTax = bzR(lines.reduce((s, l) => s + l.taxAmount, 0));
@@ -70,13 +72,16 @@ function bzBuildCreditInvoice({ id, number, date, client, calc, products, settin
   const byAcc = {};
   const stockLines = [];
   let cogs = 0;
+  const cogsParGroupe = {};
   for (const l of calc.lines) {
-    const acc = l.account || (l.type === "marchandise" ? "707" : "706");
+    const acc = l.account || (l.type === "marchandise" ? compteOperation("ventes_marchandises", "A_haiti") : compteOperation("prestations_services"));
     byAcc[acc] = bzR((byAcc[acc] || 0) + l.subtotal);
     if (l.type === "marchandise" && l.productId != null) {
       const p = products.find((x) => x.id === l.productId);
       stockLines.push({ productId: l.productId, qty: l.qty, name: l.name });
       cogs += l.qty * (Number(p?.costPrice) || 0);
+      const kProv = p?.provenance === "importe" ? "B" : "A";
+      cogsParGroupe[kProv] = (cogsParGroupe[kProv] || 0) + l.qty * (Number(p?.costPrice) || 0);
     }
   }
   const invoice = {
@@ -88,12 +93,12 @@ function bzBuildCreditInvoice({ id, number, date, client, calc, products, settin
     source: source || null,
   };
   if (dueDate) invoice.dueDate = dueDate;
-  const lines = [{ account: "411", debit: calc.total, credit: 0 }, ...Object.entries(byAcc).map(([account, amount]) => ({ account, debit: 0, credit: amount }))];
-  if (calc.totalTax > 0) lines.push({ account: settings.taxAccount || "405", debit: 0, credit: calc.totalTax });
+  const lines = [{ account: compteOperation("clients", "haiti"), debit: calc.total, credit: 0 }, ...Object.entries(byAcc).map(([account, amount]) => ({ account, debit: 0, credit: amount }))];
+  if (calc.totalTax > 0) lines.push({ account: cleTaxeCollectee(), debit: 0, credit: calc.totalTax });
   const saleEntry = { id: id + 1, invoiceId: id, date, createdAt: new Date().toISOString(), label: `Vente ${number} — ${client}`, lines };
   let cogsEntry = null;
   if (settings.stockValuationMethod === "actif" && cogs > 0) {
-    cogsEntry = { id: id + 2, invoiceId: id, date, createdAt: new Date().toISOString(), label: `Sortie de stock — Vente ${number}`, kind: "cogs", lines: [{ account: "6037", debit: bzR(cogs), credit: 0 }, { account: "370", debit: 0, credit: bzR(cogs) }] };
+    cogsEntry = { id: id + 2, invoiceId: id, date, createdAt: new Date().toISOString(), label: `Sortie de stock — Vente ${number}`, kind: "cogs", lines: [{ account: compteOperation("cout_marchandises_vendues"), debit: bzR(cogs), credit: 0 }, ...Object.entries(cogsParGroupe).filter(([, v]) => v > 0).map(([k, v]) => ({ account: compteOperation("stock_marchandises", k), debit: 0, credit: bzR(v) }))] };
   }
   const movements = stockLines.map((s, i) => ({ id: id + 3 + i, invoiceId: id, date, createdAt: new Date().toISOString(), productId: s.productId, productName: s.name, type: "sortie", qty: s.qty, reason: `Vente ${number}` }));
   return { invoice, saleEntry, cogsEntry, stockLines, movements };
@@ -163,9 +168,9 @@ function bzCreditNoteEntry({ invoice, entries, amount, date, number, id }) {
       lines.push({ account: l.account, debit: v, credit: 0 });
     });
   } else {
-    lines.push({ account: "706", debit: amount, credit: 0 });
+    lines.push({ account: compteOperation("prestations_services"), debit: amount, credit: 0 });
   }
-  lines.push({ account: "411", debit: 0, credit: amount });
+  lines.push({ account: compteOperation("clients", "haiti"), debit: 0, credit: amount });
   return { id, date, createdAt: new Date().toISOString(), label: `Avoir ${number} — ${invoice.number || ""} — ${invoice.client}`, creditNoteId: id, lines };
 }
 function bzApplyCreditToInvoice(invoice, amount, cnId, date) {
@@ -183,8 +188,8 @@ function bzReceivePO(po, { suppliers, products, date, paymentMode, settings, acc
   const amount = bzR(lines.reduce((s, l) => s + Number(l.qty) * Number(l.unitCost), 0));
   const purchaseId = Date.now() * 1000 + 777;
   const supplier = po.supplierName || "Fournisseur";
-  const payAccount = paymentMode === "caisse" ? "530" : paymentMode === "banque" ? "512" : "401";
-  const entry = { id: purchaseId, date, createdAt: new Date().toISOString(), label: `Achat — Réception ${po.number} (${supplier})`, lines: [{ account: (settings && settings.stockValuationMethod === "actif") ? "370" : "607", debit: amount, credit: 0 }, { account: payAccount, debit: 0, credit: amount }] };
+  const payAccount = paymentMode === "caisse" ? compteOperation("caisse") : paymentMode === "banque" ? compteOperation("banque") : compteOperation("fournisseurs", "local");
+  const entry = { id: purchaseId, date, createdAt: new Date().toISOString(), label: `Achat — Réception ${po.number} (${supplier})`, lines: [{ account: compteOperation((settings && settings.stockValuationMethod === "actif") ? "stock_marchandises" : "achats_marchandises", "A"), debit: amount, credit: 0 }, { account: payAccount, debit: 0, credit: amount }] };
   const purchase = { id: purchaseId, date, createdAt: new Date().toISOString(), supplier, label: `Réception ${po.number}`, amount, paymentMode, status: paymentMode === "credit" ? "à payer" : "payé", lines: lines.map((l) => ({ productId: l.productId, qty: Number(l.qty), unitCost: Number(l.unitCost) })), poId: po.id };
   const movements = lines.map((l, i) => { const p = products.find((x) => String(x.id) === String(l.productId)); return { id: purchaseId + 1 + i, date, createdAt: new Date().toISOString(), productId: p ? p.id : l.productId, productName: p?.name || "", type: "entree", qty: Number(l.qty), reason: `Achat — Réception ${po.number} (${supplier})` }; });
   const nextProducts = products.map((p) => {
@@ -199,11 +204,11 @@ function bzReceivePO(po, { suppliers, products, date, paymentMode, settings, acc
 // ----- Phase 3 bis : retours fournisseurs -----
 function bzSupplierReturnEntry({ purchase, entries, amount, date, number, id }) {
   const orig = (entries || []).find((e) => e.id === purchase.id);
-  const chargeAcc = orig ? (orig.lines.find((l) => l.debit > 0)?.account || "607") : "607";
+  const chargeAcc = orig ? (orig.lines.find((l) => l.debit > 0)?.account || compteOperation("achats_marchandises", "A")) : compteOperation("achats_marchandises", "A");
   // Achat avec taxe déductible : le retour (montant TTC) rend aussi la taxe au prorata.
   const tcaPart = purchase.tcaDeductible > 0 && purchase.amount > 0 ? Math.round(amount * purchase.tcaDeductible / purchase.amount * 100) / 100 : 0;
-  const lines = [{ account: "409", debit: amount, credit: 0 }];
-  if (tcaPart > 0) lines.push({ account: "178", debit: 0, credit: tcaPart });
+  const lines = [{ account: compteOperation("fournisseurs_debiteurs"), debit: amount, credit: 0 }];
+  if (tcaPart > 0) lines.push({ account: cleTaxeDeductible(), debit: 0, credit: tcaPart });
   lines.push({ account: chargeAcc, debit: 0, credit: Math.round((amount - tcaPart) * 100) / 100 });
   return { id, date, createdAt: new Date().toISOString(), label: `Retour fournisseur ${number} — ${purchase.label} (${purchase.supplier})`, supplierReturnId: id, lines };
 }
@@ -217,7 +222,7 @@ function bzInventoryDiff(session, products) {
     const p = products.find((x) => x.id === l.productId);
     const current = Number(p?.stock) || 0;
     const counted = Number(l.counted);
-    return { productId: l.productId, name: l.name, current, counted, variance: counted - current, cost: Number(p?.costPrice) || 0 };
+    return { productId: l.productId, name: l.name, current, counted, variance: counted - current, cost: Number(p?.costPrice) || 0, provenance: p?.provenance || "local" };
   });
 }
 
@@ -350,7 +355,7 @@ function bzMatchBank(bankLines, entries) {
   const cand = [];
   for (const e of entries || []) {
     if (e.reconciled) continue;
-    const net = bzR((e.lines || []).filter((l) => l.account === "512").reduce((s, l) => s + l.debit - l.credit, 0));
+    const net = bzR((e.lines || []).filter((l) => l.account === compteOperation("banque")).reduce((s, l) => s + l.debit - l.credit, 0));
     if (net !== 0) cand.push({ id: e.id, date: e.date, label: e.label, net });
   }
   return bankLines.map((b) => {

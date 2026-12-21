@@ -87,6 +87,30 @@ function FiscalDeadlinesCard({ setActive, taxSystem, planTier }) {
 // réapprovisionnement existe déjà par produit (Catalogue), mais jusqu'ici seul un
 // surlignage discret dans les listes le signalait — rien ne le portait à
 // l'attention de l'utilisateur de façon proactive.
+// Alerte de caisse négative : visible sur le tableau de bord, aux deux plans.
+function CaisseNegativeAlertCard({ caisses, setActive }) {
+  if (!caisses || caisses.length === 0) return null;
+  return (
+    <div className="rounded-lg mb-6 overflow-hidden" data-testid="alerte-caisse-negative" role="alert" style={{ background: "#FFF4F0", border: "1px solid #E8B7A8", borderTop: "4px solid #A6432F" }}>
+      <div className="px-4 py-3">
+        <div className="text-xs font-medium uppercase tracking-wide" style={{ color: "#A6432F" }}>Alerte — caisse négative</div>
+        <div className="text-sm mt-1" style={{ color: "#152238" }}>
+          Une caisse ne peut pas contenir moins que zéro : une sortie a été enregistrée sans fonds suffisants, ou à une mauvaise date.
+        </div>
+        <ul className="mt-2 text-sm" style={{ color: "#152238" }}>
+          {caisses.map((c) => (
+            <li key={c.code} className="flex justify-between gap-3 py-0.5" data-testid="alerte-caisse-ligne">
+              <span>{c.code} — {c.name}</span>
+              <span className="tabular" style={{ color: "#A6432F" }}>{fmt(c.solde)}</span>
+            </li>
+          ))}
+        </ul>
+        <button onClick={() => setActive?.("compta")} className="mt-3 px-3 py-1.5 rounded text-xs" style={{ border: "1px solid #A6432F", color: "#A6432F" }}>Voir le journal</button>
+      </div>
+    </div>
+  );
+}
+
 function LowStockAlertCard({ setActive, products, planTier }) {
   if (planTier !== "assisted") return null;
   const lowStockProducts = (products || []).filter((p) => p.type === "marchandise" && Number(p.seuil) > 0 && Number(p.stock || 0) <= Number(p.seuil));
@@ -238,7 +262,7 @@ function GettingStartedCard({ setActive, settings, setSettings, products, client
 }
 // K:ONB:END
 
-function Dashboard({ kpis, chartData, growthData, latestGrowth, entriesCount, installPrompt, onInstallClick, setActive, settings, setSettings, products, clients, planTier, invoices, role, recentEntries = [], chargesRepartition = [], tresorerieJour = [], ventesJour = [] }) {
+function Dashboard({ kpis, chartData, growthData, latestGrowth, entriesCount, installPrompt, onInstallClick, setActive, settings, setSettings, products, clients, planTier, invoices, role, recentEntries = [], chargesRepartition = [], tresorerieJour = [], ventesJour = [], caissesNegatives = [] }) {
   const [showIosHelp, setShowIosHelp] = useState(false);
   const [periode, setPeriode] = useState("mois");
   // Lot 2c : courbe de trésorerie. Mois = 30 jours (pas d'un jour), Trimestre = 90 jours (pas d'une semaine),
@@ -349,6 +373,7 @@ function Dashboard({ kpis, chartData, growthData, latestGrowth, entriesCount, in
           <button onClick={() => setActive?.("compta")} className="px-5 py-2 rounded-lg text-sm font-semibold" style={{ background: "#C9A24B", color: "#152238" }}>Voir le détail</button>
       </div>
 
+      <CaisseNegativeAlertCard caisses={caissesNegatives} setActive={setActive} />
       <GettingStartedCard setActive={setActive} settings={settings} setSettings={setSettings} products={products} clients={clients} invoices={invoices} role={role} />
       <FiscalDeadlinesCard setActive={setActive} taxSystem={settings.taxSystem} planTier={planTier} />
       <LowStockAlertCard setActive={setActive} products={products} planTier={planTier} />

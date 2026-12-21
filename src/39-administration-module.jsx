@@ -1,13 +1,20 @@
 // ═══ MODULE ═══
 // @module Administration module
 // @depends APP_VERSION, BK_LABELS, CURRENCIES, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS, DEFAULT_PRODUCTS
+//   cleTaxeCollectee, PlanComptablePanel
 //   DEFAULT_SUPPLIERS, GroupedTabNav, NET_MSG, PartialResetPanel, PricePolicyPanel, Plus, RestorePreviewModal
 //   TAX_SYSTEMS, bkBalance, bkBuildFile, bkDiff, bkDownload, bkVerify, ecInviteError, fmt
 //   genInviteToken, invoicePrefix, isFutureDate, isLocked, logClientError, oflClear, rangModule
 //   resizeImage, resolveMembership, roleLabel, rpSave, supabase, todayStr, uid, useBackNav
 //   useEffect, useState
+//   compteOperation
+//   planComptableCourant, PLAN_COMPTABLE_PCN, MSG_OUVERTURE_PCN
 // @exports AdminModule
 // ═══ FIN DE L'EN-TÊTE ═══
+// Comptes d'une entreprise remise à zéro : ceux de SON plan comptable.
+const comptesDeDepart = (settings) => (settings && settings.planComptable === "pcn"
+  ? PLAN_COMPTABLE_PCN.filter((c) => c.postable).map((c) => ({ code: c.code, name: c.name, type: c.type }))
+  : DEFAULT_ACCOUNTS);
 function AdminModule({
   settings, setSettings, users, setUsers, currentUserEmail, companyId,
   accounts, entries, products, productImages, invoices, suppliers, purchases, movements, clients, auditLog,
@@ -61,6 +68,7 @@ function AdminModule({
 
   const runMigration = async () => {
     if (migRunning) return;
+    if (planComptableCourant() !== "actuel") { showToast(MSG_OUVERTURE_PCN); return; }
     if (isFutureDate(migDate)) { showToast("Impossible d'utiliser une date future pour le solde d'ouverture."); return; }
     if (isLocked(migDate, settings)) { showToast(`La période comptable est clôturée jusqu'au ${settings.lockDate} inclus.`); return; }
     const caisse = Number(migCaisse) || 0;
@@ -82,8 +90,8 @@ function AdminModule({
 
     if (caisse > 0 || banque > 0) {
       const lines = [];
-      if (caisse > 0) lines.push({ account: "530", debit: caisse, credit: 0 });
-      if (banque > 0) lines.push({ account: "512", debit: banque, credit: 0 });
+      if (caisse > 0) lines.push({ account: compteOperation("caisse"), debit: caisse, credit: 0 });
+      if (banque > 0) lines.push({ account: compteOperation("banque"), debit: banque, credit: 0 });
       lines.push({ account: "108", debit: 0, credit: caisse + banque });
       newEntries.push({ id: uid(), date: migDate, createdAt: new Date().toISOString(), label: "Solde d'ouverture — Trésorerie existante", lines });
     }
@@ -106,7 +114,7 @@ function AdminModule({
       const amount = Number(r.amount);
       const invId = uid();
       const label = r.note.trim() ? `Solde d'ouverture — ${r.note.trim()}` : "Solde d'ouverture";
-      newEntries.push({ id: uid(), invoiceId: invId, date: migDate, createdAt: new Date().toISOString(), label: `Solde d'ouverture — Créance client (${r.name.trim()})`, lines: [{ account: "411", debit: amount, credit: 0 }, { account: "108", debit: 0, credit: amount }] });
+      newEntries.push({ id: uid(), invoiceId: invId, date: migDate, createdAt: new Date().toISOString(), label: `Solde d'ouverture — Créance client (${r.name.trim()})`, lines: [{ account: compteOperation("clients", "haiti"), debit: amount, credit: 0 }, { account: "108", debit: 0, credit: amount }] });
       newInvoices.push({ id: invId, date: migDate, createdAt: new Date().toISOString(), client: r.name.trim(), items: [{ name: label, qty: 1, price: amount }], total: amount, paymentMode: "credit", status: "impayé", isOpeningBalance: true });
       if (!clients.some((c) => c.name.trim().toLowerCase() === r.name.trim().toLowerCase()) && !newClients.some((c) => c.name.toLowerCase() === r.name.trim().toLowerCase())) {
         newClients.push({ id: uid(), name: r.name.trim(), phone: "", note: "Ajouté via le solde d'ouverture" });
@@ -117,7 +125,7 @@ function AdminModule({
       const amount = Number(r.amount);
       const purchaseId = uid();
       const label = r.note.trim() ? `Solde d'ouverture — ${r.note.trim()}` : "Solde d'ouverture";
-      newEntries.push({ id: purchaseId, date: migDate, createdAt: new Date().toISOString(), label: `Solde d'ouverture — Dette fournisseur (${r.name.trim()})`, lines: [{ account: "108", debit: amount, credit: 0 }, { account: "401", debit: 0, credit: amount }] });
+      newEntries.push({ id: purchaseId, date: migDate, createdAt: new Date().toISOString(), label: `Solde d'ouverture — Dette fournisseur (${r.name.trim()})`, lines: [{ account: "108", debit: amount, credit: 0 }, { account: compteOperation("fournisseurs", "local"), debit: 0, credit: amount }] });
       newPurchases.push({ id: purchaseId, date: migDate, createdAt: new Date().toISOString(), supplier: r.name.trim(), label, amount, paymentMode: "credit", status: "à payer", isOpeningBalance: true });
       if (!suppliers.some((s) => s.name.trim().toLowerCase() === r.name.trim().toLowerCase()) && !newSuppliers.some((s) => s.name.toLowerCase() === r.name.trim().toLowerCase())) {
         newSuppliers.push({ id: uid(), name: r.name.trim(), contact: "" });
@@ -290,8 +298,16 @@ function AdminModule({
   };
 
   const saveTax = () => {
-    setSettings({ ...settings, ...taxForm, taxRate: Number(taxForm.taxRate) });
-    showToast("Système de taxation mis à jour. Les nouveaux articles reprendront ce taux par défaut.");
+    const ancienTaux = Number(settings.taxRate);
+    const nouveauTaux = Number(taxForm.taxRate);
+    setSettings({ ...settings, ...taxForm, taxRate: nouveauTaux });
+    // v413 — Les articles qui suivaient l'ancien taux par défaut prennent le nouveau taux automatiquement.
+    // Les articles avec un taux particulier sont conservés (signalés dans le catalogue).
+    if (nouveauTaux !== ancienTaux) {
+      setProducts((prev) => prev.map((p) => (Number(p.tva) === ancienTaux ? { ...p, tva: nouveauTaux } : p)));
+      logAudit("Taxation", "Taux par défaut modifié", `${ancienTaux}% → ${nouveauTaux}% (articles suivant le défaut mis à jour)`);
+    }
+    showToast("Système de taxation mis à jour. Les articles suivant le taux par défaut ont été mis à jour ; les articles à taux particulier sont inchangés.");
   };
 
   const saveLockDate = () => {
@@ -817,7 +833,7 @@ function AdminModule({
     if (sel.suppliers) setSuppliers(DEFAULT_SUPPLIERS);
     if (sel.employees) setEmployees([]);
     if (sel.stations) setSalesStations([]);
-    if (sel.accounts) setAccounts(DEFAULT_ACCOUNTS);
+    if (sel.accounts) setAccounts(comptesDeDepart(settings));
     // ÉTAPE 2 — écriture FORCÉE sur le serveur, avec un marqueur de réinitialisation : le serveur est remplacé tel quel
     // (sans fusion avec des éléments qu'un autre appareil y aurait ajoutés) et tout appareil resté ouvert avec d'anciennes
     // données reconnaît le marqueur, adopte l'état réinitialisé et n'écrit rien par-dessus (les données ne reviennent plus).
@@ -832,7 +848,7 @@ function AdminModule({
       if (sel.suppliers) forcer.push(["suppliers", DEFAULT_SUPPLIERS]);
       if (sel.employees) forcer.push(["employees", []]);
       if (sel.stations) forcer.push(["salesStations", []]);
-      if (sel.accounts) forcer.push(["accounts", DEFAULT_ACCOUNTS]);
+      if (sel.accounts) forcer.push(["accounts", comptesDeDepart(settings)]);
       if (typeof saveCategoryNow === "function") for (const [c, val] of forcer) { try { await saveCategoryNow(c, val, { forceReset: epoch }); } catch (e) { /* la vérification finale le signalera */ } }
     } catch (e) { /* la vérification finale le signalera */ }
     // ÉTAPE 3 — vérification directement sur le serveur : on attend que les suppressions soient enregistrées puis on relit.
@@ -1019,6 +1035,8 @@ function AdminModule({
 
           <BluetoothPrinterCard showToast={showToast} settings={settings} />
 
+          <PlanComptablePanel settings={settings} setSettings={setSettings} entries={entries} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} setAccounts={setAccounts} products={products} setProducts={setProducts} />
+
           <StockMethodPanel settings={settings} setSettings={setSettings} accounts={accounts} entries={entries} setEntries={setEntries} products={products} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
 
           <PricePolicyPanel settings={settings} setSettings={setSettings} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
@@ -1065,10 +1083,10 @@ function AdminModule({
                   </div>
                   <div>
                     <label className="text-xs" style={{ color: "#8A8370" }}>Compte de taxe collectée</label>
-                    <select value={taxForm.taxAccount} onChange={(e) => setTaxForm({ ...taxForm, taxAccount: e.target.value })}
-                      className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
-                      {accounts.filter((a) => a.type === "Passif" && (a.code !== "445" || a.code === taxForm.taxAccount)).map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
-                    </select>
+                    <div className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4", background: "#F7F4EC" }}>
+                      {cleTaxeCollectee()} — {accounts.find((a) => a.code === cleTaxeCollectee())?.name || "T.C.A."}
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: "#A39C87" }}>Fixé par le plan comptable de l'entreprise.</p>
                   </div>
                 </div>
               </>

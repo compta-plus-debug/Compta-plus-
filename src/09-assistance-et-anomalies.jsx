@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Assistance et anomalies
-// @depends PLAN_TIER_INFO, fmt, supabase, todayStr, useEffect, useState
+// @depends PLAN_TIER_INFO, fmt, supabase, todayStr, useEffect, useState, estCompteCharge, estCompteProduit
 // @exports AssistedPrincipleReminder, PendingRecommendationsBanner, _backNavStack
 //   buildReversedCorrectedLines, buildReversedCorrection, cleanSuggestionLabel
 //   detectAmountAnomaly, detectDuplicateAnomaly, detectRareAccountAnomaly, detectReversedAnomaly
@@ -192,10 +192,10 @@ function detectReversedAnomaly(lines, accounts) {
   for (const l of lines) {
     const acc = accounts.find((a) => a.code === l.account);
     if (!acc) continue;
-    if (acc.code.startsWith("6") && Number(l.credit) > 0) {
+    if (estCompteCharge(acc.code) && Number(l.credit) > 0) {
       return `Le compte de charge ${acc.code} (${acc.name}) est crédité — une charge se débite normalement.`;
     }
-    if (acc.code.startsWith("7") && Number(l.debit) > 0) {
+    if (estCompteProduit(acc.code) && Number(l.debit) > 0) {
       return `Le compte de produit ${acc.code} (${acc.name}) est débité — un produit se crédite normalement.`;
     }
   }
@@ -207,10 +207,10 @@ function buildReversedCorrection(lines, accounts) {
     if (!acc) continue;
     const other = lines.find((x) => x.account !== l.account);
     const otherAcc = other ? accounts.find((a) => a.code === other.account) : null;
-    if (acc.code.startsWith("6") && Number(l.credit) > 0) {
+    if (estCompteCharge(acc.code) && Number(l.credit) > 0) {
       return `Débit ${acc.code} (${acc.name}) ${fmt(l.credit)} / Crédit ${otherAcc?.code || other?.account || "?"} (${otherAcc?.name || ""}) ${fmt(l.credit)} — inversez les colonnes Débit/Crédit de cette ligne.`;
     }
-    if (acc.code.startsWith("7") && Number(l.debit) > 0) {
+    if (estCompteProduit(acc.code) && Number(l.debit) > 0) {
       return `Crédit ${acc.code} (${acc.name}) ${fmt(l.debit)} / Débit ${otherAcc?.code || other?.account || "?"} (${otherAcc?.name || ""}) ${fmt(l.debit)} — inversez les colonnes Débit/Crédit de cette ligne.`;
     }
   }

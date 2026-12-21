@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Declarations fiscales
-// @depends HEADER_RGB, MENTION_EXPERT, downloadTablePDF, fmt, pdfSafe, useState
+// @depends codeAffiche, HEADER_RGB, MENTION_EXPERT, downloadTablePDF, fmt, pdfSafe, useState
+//   cleTaxeDeductible, compteOperation
 // @exports CalendrierFiscalPanel, ComparatifPanel, DeclarationIRPanel, DeclarationTCAPanel
 //   FISCAL_RULES_VALIDATED, RetenuesPrestationsPanel, VersementsAnnuelsPanel
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -54,10 +55,10 @@ function DeclarationTCAPanel({ invoices, settings, defaultYear, defaultMonth, en
     const pre = `${y}-${String(m).padStart(2, "0")}`;
     const ca = invoices.filter((inv) => inv.date && inv.date.startsWith(pre) && inv.status !== "don" && inv.status !== "annulée").reduce((t, inv) => t + (Number(inv.totalHT) || 0), 0);
     const due = Math.max(0, ca) > 0 ? Math.max(Math.round(Math.max(0, ca - (pre === periodPrefix ? ABATTEMENT : 0)) * TAUX), pre === periodPrefix ? MINIMUM : 0) : 0;
-    const ded = Math.round((entries || []).filter((e) => e.date && e.date.startsWith(pre)).reduce((t, e) => t + (e.lines || []).reduce((t2, l) => t2 + (["178", "178"].includes(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0) * 100) / 100;
+    const ded = Math.round((entries || []).filter((e) => e.date && e.date.startsWith(pre)).reduce((t, e) => t + (e.lines || []).reduce((t2, l) => t2 + ([cleTaxeDeductible()].includes(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0) * 100) / 100;
     return { due, ded };
   };
-  const datesAvecTaxe = (entries || []).filter((e) => (e.lines || []).some((l) => ["178", "178"].includes(l.account)) && e.date && e.date.slice(0, 7) < periodPrefix).map((e) => e.date.slice(0, 7)).sort();
+  const datesAvecTaxe = (entries || []).filter((e) => (e.lines || []).some((l) => [cleTaxeDeductible()].includes(l.account)) && e.date && e.date.slice(0, 7) < periodPrefix).map((e) => e.date.slice(0, 7)).sort();
   let creditReporte = 0;
   if (datesAvecTaxe.length) {
     let [cy, cm] = datesAvecTaxe[0].split("-").map(Number);
@@ -751,9 +752,10 @@ function ComparatifPanel({ entries, accounts, planTier }) {
 // honoraires, prestations et intérêts sont lus des achats, selon le compte de charge utilisé.
 function versementNatureDuCompte(code) {
   const c = String(code || "");
-  if (c.startsWith("613")) return "Loyers";
+  // Comptes par clé logique (valable sur les deux plans) ; les préfixes restent pour les codes du plan actuel.
+  if (c.startsWith("613") || [compteOperation("loyers"), compteOperation("loyer_locaux")].includes(c)) return "Loyers";
   if (c.startsWith("622")) return "Honoraires et prestations de services";
-  if (c.startsWith("66")) return "Intérêts";
+  if ((c.startsWith("66") && !["661", "6612", "6613"].includes(c)) || c === compteOperation("interets_emprunts")) return "Intérêts";
   return "";
 }
 function VersementsAnnuelsPanel({ payslips, employees, purchases, suppliers, entries, settings }) {
@@ -785,7 +787,7 @@ function VersementsAnnuelsPanel({ payslips, employees, purchases, suppliers, ent
   const parFour = {};
   (purchases || []).filter((p) => p.status !== "annulé" && p.date && p.date >= from && p.date <= to).forEach((p) => {
     const e = (entries || []).find((x) => x.id === p.id);
-    const debit = e && (e.lines || []).find((l) => Number(l.debit) > 0 && !["178", "178"].includes(l.account));
+    const debit = e && (e.lines || []).find((l) => Number(l.debit) > 0 && ![cleTaxeDeductible()].includes(l.account));
     const avecRet = Number(p.retenueSource) > 0;
     const nature = avecRet ? (p.retenueType === "licence" ? "Redevances (licences, marques, brevets)" : p.retenueType === "etranger" ? "Prestations payées hors d'Haïti" : "Honoraires et prestations de services") : versementNatureDuCompte(debit && debit.account);
     if (!nature) return;
@@ -830,7 +832,7 @@ function VersementsAnnuelsPanel({ payslips, employees, purchases, suppliers, ent
     <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }}>
       <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Liste annuelle des versements (article 95)</div>
       <p className="text-xs mb-4" style={{ color: "#8A8370" }}>
-        Chaque entreprise déclare, entre le 1er et le 31 octobre, les sommes versées durant l'exercice précédent (salaires, boni, primes, loyers, honoraires, prestations, intérêts…) avec les retenues à la source, en identifiant chaque bénéficiaire (nom et NIF). Salaires et primes viennent des bulletins de paie ; loyers, honoraires et prestations, intérêts viennent des achats d'après le compte de charge (613, 622, 66). Les dividendes, commissions, jetons de présence et autres versements ne sont pas calculés : ajoutez-les à la main sur le formulaire. Les retenues des articles 96 et 97 saisies dans Achats sont reprises avec leur retenue.
+        Chaque entreprise déclare, entre le 1er et le 31 octobre, les sommes versées durant l'exercice précédent (salaires, boni, primes, loyers, honoraires, prestations, intérêts…) avec les retenues à la source, en identifiant chaque bénéficiaire (nom et NIF). Salaires et primes viennent des bulletins de paie ; loyers, honoraires et prestations, intérêts viennent des achats d'après le compte de charge ({codeAffiche("613")}, {codeAffiche("622")}, 66). Les dividendes, commissions, jetons de présence et autres versements ne sont pas calculés : ajoutez-les à la main sur le formulaire. Les retenues des articles 96 et 97 saisies dans Achats sont reprises avec leur retenue.
       </p>
       <FiscalValidationNotice />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">

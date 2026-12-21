@@ -1,8 +1,10 @@
 // ═══ MODULE ═══
 // @module Industries
-// @depends EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+// @depends compteNature, MSG_NATURE_SANS_COMPTE, EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+//   cleTaxeCollectee
 //   ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useBrouillon
 //   useState
+//   compteOperation
 // @exports IndusModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Industries artisanales (alimentaire, produits d'entretien et cosmétiques, bois et métal, couture et artisanat d'art) :
@@ -15,27 +17,27 @@
 //  • achat de matières : Débit 601 / Crédit caisse, banque ou 401 (à payer) ; règlement d'une dette : Débit 401 / Crédit caisse ou banque ;
 //  • facture de vente : Débit 411 (net), 4191 (acompte imputé) / Crédit 701 (ventes) et 445 (taxe, seulement si activée) ;
 //  • acompte de commande : Débit caisse ou banque / Crédit 4191 ; encaissement : Débit caisse ou banque / Crédit 411 ;
-//  • dépense d'atelier : Débit 602 emballages, 605 énergie, 613 loyer de l'atelier, 615 entretien et réparations, 618 transport, 628 autres / Crédit caisse, banque ou 401 ;
+//  • dépense d'atelier : Débit 602 emballages, 6061 énergie, 613 loyer de l'atelier, 615 entretien et réparations, 6248 transport, 628 autres / Crédit caisse, banque ou 401 ;
 //  • toute annulation passe une écriture inverse.
 // Le stock, les lots, le coût de revient et la main-d'œuvre des lots sont un suivi de gestion : la main-d'œuvre se paie par le module Salaires
 // (aucune écriture de salaire ici), et la variation de stock de fin d'exercice reste à passer avec l'expert-comptable.
-// Les comptes 601, 701, 4191, 602, 605, 613, 615, 618 et 628 sont à confirmer avec l'expert-comptable.
+// Les comptes 601, 701, 4191, 602, 6061, 613, 615, 6248 et 628 sont à confirmer avec l'expert-comptable.
 
-const IN_DEPENSES = [["emballage", "Emballages et étiquettes", "602"], ["energie", "Énergie (électricité, gaz, charbon, eau)", "605"], ["loyer", "Loyer de l'atelier", "613"], ["entretien", "Entretien et réparation du matériel", "615"], ["transport", "Transport", "618"], ["autre", "Autres frais", "628"]];
+const IN_DEPENSES = [["emballage", "Emballages et étiquettes", "602"], ["energie", "Énergie (électricité, gaz, charbon, eau)", "6061"], ["loyer", "Loyer de l'atelier", "613"], ["entretien", "Entretien et réparation du matériel", "615"], ["transport", "Transport", "6248"], ["autre", "Autres frais", "628"]];
 const IN_ETATS_CMD = [["devis", "Devis"], ["confirmee", "Confirmée"], ["enprod", "En fabrication"], ["prete", "Prête"], ["livree", "Livrée et facturée"], ["annulee", "Annulée"]];
 const IN_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   "4191": { name: "Clients — avances et acomptes reçus", type: "Passif" },
-  "601": { name: "Achats de matières premières", type: "Charge" },
+  "6011": { name: "Achats de matières premières", type: "Charge" },
   "602": { name: "Achats d'emballages et fournitures", type: "Charge" },
-  "605": { name: "Eau, électricité, énergie", type: "Charge" },
-  "613": { name: "Loyers", type: "Charge" },
+  "6061": { name: "Eau, électricité, énergie", type: "Charge" },
+  "613": { name: "Loyers et charges locatives", type: "Charge" },
   "615": { name: "Entretien et réparations", type: "Charge" },
-  "618": { name: "Transports", type: "Charge" },
-  "628": { name: "Autres charges d'exploitation", type: "Charge" },
+  "6248": { name: "Transports", type: "Charge" },
+  "628": { name: "Autres charges externes", type: "Charge" },
   "701": { name: "Ventes de produits fabriqués", type: "Produit" },
   "512": { name: "Banque", type: "Actif" },
   "530": { name: "Caisse", type: "Actif" },
@@ -121,7 +123,7 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
   const unitMat = (id) => (mats.find((x) => x.id === id) || {}).unit || "";
   const nomProd = (id) => (prods.find((x) => x.id === id) || {}).name || "—";
   const unitProd = (id) => (prods.find((x) => x.id === id) || {}).unit || "";
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setIndus((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   const ajouter = (rec) => setIndus((prev) => [...(prev || []), rec]);
   const ecrire = (date, label, lines, dossierId) => {
@@ -226,8 +228,8 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     if (fa.mode === "apayer" && !fa.supplier.trim()) { showToast("Pour un achat à payer plus tard, indiquez le fournisseur."); return; }
     if (!verifDate(fa.date, "enregistrer cet achat")) return;
     const cpt = compteMode(fa.mode);
-    inAjouterComptes(accounts, setAccounts, ["601", cpt]);
-    const e = ecrire(fa.date, "Achat " + nomMat(fa.matId) + (fa.supplier.trim() ? " — " + fa.supplier.trim() : ""), [{ account: "601", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fa.matId);
+    inAjouterComptes(accounts, setAccounts, [compteOperation("achats_matieres_industrie"), cpt]);
+    const e = ecrire(fa.date, "Achat " + nomMat(fa.matId) + (fa.supplier.trim() ? " — " + fa.supplier.trim() : ""), [{ account: compteOperation("achats_matieres_industrie"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fa.matId);
     ajouter({ type: "achat", id: inId(), date: fa.date, matId: fa.matId, qty, amount, supplier: fa.supplier.trim(), mode: fa.mode, entryId: e.id, status: "valide", settlements: [], by: currentUserEmail || "" });
     setFa({ ...fa, qty: "", amount: "" });
     showToast("Achat enregistré : " + qty + " " + unitMat(fa.matId) + " pour " + fmt(amount) + "."); logAudit("Industries", "Achat de matière", nomMat(fa.matId) + " — " + fmt(amount));
@@ -250,8 +252,8 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + fmt(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    inAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (a.supplier || "fournisseur") + " — " + nomMat(a.matId), [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], a.id);
+    inAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (a.supplier || "fournisseur") + " — " + nomMat(a.matId), [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], a.id);
     maj(a.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: inId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Industries", "Dette réglée", (a.supplier || "") + " — " + fmt(amount));
   };
@@ -568,14 +570,14 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     const cmd = orderId ? cmds.find((c) => c.id === orderId) : null;
     const recup = cmd ? Math.min(acomptesDispo(cmd), ttc) : 0;
     const net = inR2(ttc - recup);
-    inAjouterComptes(accounts, setAccounts, ["411", "701", ...(tca > 0 ? ["405"] : []), ...(recup > 0 ? ["4191"] : [])]);
+    inAjouterComptes(accounts, setAccounts, [compteOperation("clients", "haiti"), compteOperation("ventes_produits_fabriques", "credit"), ...(tca > 0 ? [cleTaxeCollectee()] : []), ...(recup > 0 ? [compteOperation("clients_acomptes")] : [])]);
     const number = numero("FA", facts, date);
-    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: net, credit: 0 }, { account: "4191", debit: recup, credit: 0 }, { account: "701", debit: 0, credit: ht }, { account: "405", debit: 0, credit: tca }], clientId || "passage");
+    const e = ecrire(date, "Facture " + number + " — " + nomClient(clientId), [{ account: compteOperation("clients", "haiti"), debit: net, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: recup, credit: 0 }, { account: compteOperation("ventes_produits_fabriques", "credit"), debit: 0, credit: ht }, { account: cleTaxeCollectee(), debit: 0, credit: tca }], clientId || "passage");
     const f = { type: "fact", id: inId(), number, date, dueDate: date, clientId: clientId || "", orderId: orderId || "", lines: lines.map((l) => ({ id: inId(), label: l.label, productId: l.productId || "", service: !!l.service, perte: !!l.perte, motif: l.motif || "", motifTxt: l.motifTxt || "", unit: l.unit || "", qty: l.qty, pu: l.pu })), ht, tcaRate, tca, ttc, recup, net, entryId: e.id, payments: [], status: "emise", by: currentUserEmail || "" };
     if (payNow && net > 0) {
       const cpt = compteMode(payMode === "banque" ? "banque" : "caisse");
       inAjouterComptes(accounts, setAccounts, [cpt]);
-      const pe = ecrire(date, "Encaissement " + number, [{ account: cpt, debit: net, credit: 0 }, { account: "411", debit: 0, credit: net }], f.id);
+      const pe = ecrire(date, "Encaissement " + number, [{ account: cpt, debit: net, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: net }], f.id);
       f.payments = [{ id: inId(), date, amount: net, mode: payMode === "banque" ? "banque" : "caisse", entryId: pe.id, status: "valide" }];
     }
     ajouter(f);
@@ -593,8 +595,8 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     if (!verifDate(pf.date, "enregistrer cet encaissement")) return;
     if (pf.date < f.date) { showToast("L'encaissement ne peut pas précéder la facture."); return; }
     const cpt = compteMode(pf.mode === "banque" ? "banque" : "caisse");
-    inAjouterComptes(accounts, setAccounts, [cpt, "411"]);
-    const e = ecrire(pf.date, "Encaissement " + f.number + " — " + nomClient(f.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: "411", debit: 0, credit: amount }], f.id);
+    inAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients", "haiti")]);
+    const e = ecrire(pf.date, "Encaissement " + f.number + " — " + nomClient(f.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: amount }], f.id);
     maj(f.id, (r) => ({ ...r, payments: [...(r.payments || []), { id: inId(), date: pf.date, amount, mode: pf.mode, entryId: e.id, status: "valide" }] }));
     setPf({ ...pf, amount: "" }); showToast("Encaissement de " + fmt(amount) + " enregistré."); logAudit("Industries", "Encaissement", f.number + " — " + fmt(amount));
   };
@@ -700,8 +702,8 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     if (amount + acomptesDispo(c) > total + 0.004) { showToast("Les acomptes ne peuvent pas dépasser le total de la commande (" + fmt(total) + ")."); return; }
     if (!verifDate(ac.date, "enregistrer cet acompte")) return;
     const cpt = compteMode(ac.mode === "banque" ? "banque" : "caisse");
-    inAjouterComptes(accounts, setAccounts, [cpt, "4191"]);
-    const e = ecrire(ac.date, "Acompte " + c.number + " — " + nomClient(c.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: "4191", debit: 0, credit: amount }], c.id);
+    inAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients_acomptes")]);
+    const e = ecrire(ac.date, "Acompte " + c.number + " — " + nomClient(c.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients_acomptes"), debit: 0, credit: amount }], c.id);
     maj(c.id, (r) => ({ ...r, acomptes: [...(r.acomptes || []), { id: inId(), date: ac.date, amount, mode: ac.mode, entryId: e.id, status: "valide", imputed: false }] }));
     setAc({ ...ac, amount: "" }); showToast("Acompte de " + fmt(amount) + " enregistré."); logAudit("Industries", "Acompte reçu", c.number + " — " + fmt(amount));
   };
@@ -915,8 +917,10 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     const def = IN_DEPENSES.find((x) => x[0] === fd.kind) || IN_DEPENSES[0];
     const cpt = compteMode(fd.mode);
     const label = fd.label.trim() || def[1];
-    inAjouterComptes(accounts, setAccounts, [def[2], cpt]);
-    const e = ecrire(fd.date, "Atelier — " + label, [{ account: def[2], debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], "atelier");
+    const compte = compteNature(def[2]);
+    if (!compte) { showToast(MSG_NATURE_SANS_COMPTE); return; }
+    inAjouterComptes(accounts, setAccounts, [compte, cpt]);
+    const e = ecrire(fd.date, "Atelier — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], "atelier");
     ajouter({ type: "dep", id: inId(), date: fd.date, kind: fd.kind, label, supplier: fd.supplier.trim(), amount, mode: fd.mode, entryId: e.id, status: "valide", settlements: [], by: currentUserEmail || "" });
     setFd({ ...fd, label: "", amount: "" });
     showToast("Dépense enregistrée : " + fmt(amount) + "."); logAudit("Industries", "Dépense d'atelier", label + " — " + fmt(amount));
@@ -937,8 +941,8 @@ function IndusModule({ suppliers, indus, setIndus, entries, setEntries, accounts
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + fmt(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    inAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
+    inAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
     maj(d.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: inId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Industries", "Dette réglée", (d.supplier || "") + " — " + fmt(amount));
   };

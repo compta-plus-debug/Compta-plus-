@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Gestion ecrans
-// @depends BzAttLink, BzCard, BzEmpty, BzField, BzLinesEditor, BzStatus, Receipt, TAX_SYSTEMS
+// @depends codeAffiche, BzAttLink, BzCard, BzEmpty, BzField, BzLinesEditor, BzStatus, Receipt, TAX_SYSTEMS
 //   asstApplyFix, bzAddDays, bzApplyCreditToInvoice, bzBtn, bzBtn2, bzBudgetActuals
 //   bzBuildCreditInvoice, bzCalcLines, bzCreditNoteEntry, bzDepositLeft, bzDiffDays, bzExcelRead
 //   bzForecast, bzInp, bzInpS, bzInvBalance, bzInventoryDiff, bzInventoryEntries, bzInvoiceText
@@ -9,6 +9,7 @@
 //   bzStockShortage, bzStoreAttachment, bzSupplierReturnEntry, downloadInvoicePDF, fmt
 //   isFutureDate, isLocked, normalizeClientName, pjPickMark, pjStep, pjTraceText, posBuildImport
 //   posParseReceipts, posPayAccountFor, simpleEntry, todayStr, uid, useEffect, useState
+//   compteOperation
 // @exports BzAcomptes, BzAvoirs, BzBudget, BzImportPos, BzInventaire, BzPilotage, BzRecurrent
 // ═══ FIN DE L'EN-TÊTE ═══
 function BzImportPos({ P }) {
@@ -16,7 +17,7 @@ function BzImportPos({ P }) {
   const canEdit = role === "Administrateur" || role === "Éditeur";
   const [text, setText] = useState("");
   const [parsed, setParsed] = useState(null);
-  const [revenueAccount, setRevenueAccount] = useState("707");
+  const [revenueAccount, setRevenueAccount] = useState(compteOperation("ventes_marchandises", "A_haiti"));
   const [taxRate, setTaxRate] = useState("");
   const [allowMismatch, setAllowMismatch] = useState(false);
   const [payMap, setPayMap] = useState({});
@@ -92,7 +93,7 @@ function BzImportPos({ P }) {
                 <div>
                   <label className="text-xs" style={{ color: "#8A8370" }}>Compte de produit</label>
                   <select value={revenueAccount} onChange={(e) => setRevenueAccount(e.target.value)} className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
-                    {(productAccounts.length ? productAccounts : [{ code: "707", name: "Ventes de marchandises" }]).map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
+                    {(productAccounts.length ? productAccounts : [{ code: compteOperation("ventes_marchandises", "A_haiti"), name: "Ventes de marchandises" }]).map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
                   </select>
                 </div>
                 <div>
@@ -105,7 +106,7 @@ function BzImportPos({ P }) {
                     <div key={m || "(vide)"} className="flex items-center gap-2 text-xs">
                       <span className="shrink-0" style={{ color: "#152238" }}>{m || "(non indiqué)"}</span>
                       <select value={opts.payMap[m]} onChange={(e) => setPayMap({ ...payMap, [m]: e.target.value })} className="border rounded px-1 py-1 text-xs min-w-0" style={{ borderColor: "#DDD6C4" }}>
-                        <option value="530">Caisse (530)</option><option value="512">Banque (512)</option><option value="411">Client à crédit (411)</option>
+                        <option value={compteOperation("caisse")}>Caisse ({compteOperation("caisse")})</option><option value={compteOperation("banque")}>Banque ({compteOperation("banque")})</option><option value={compteOperation("clients", "haiti")}>Client à crédit ({compteOperation("clients", "haiti")})</option>
                       </select>
                     </div>
                   ))}
@@ -232,7 +233,7 @@ function BzAvoirs({ P }) {
     if (restock.length) {
       let cost = 0;
       for (const l of restock) { const q = Number(back[l.productId]); const p = products.find((x) => x.id === l.productId); cost += q * (Number(p.costPrice) || 0); mov.push({ id: uid(), date: today, createdAt: new Date().toISOString(), productId: l.productId, productName: l.name, type: "entree", qty: q, reason: `Avoir ${number} — retour client` }); }
-      if (settings.stockValuationMethod === "actif" && cost > 0) newEntries.push({ id: uid(), creditNoteId: id + 1, date: today, createdAt: new Date().toISOString(), label: `Retour en stock — Avoir ${number}`, lines: [{ account: "370", debit: bzR(cost), credit: 0 }, { account: "6037", debit: 0, credit: bzR(cost) }] });
+      if (settings.stockValuationMethod === "actif" && cost > 0) newEntries.push({ id: uid(), creditNoteId: id + 1, date: today, createdAt: new Date().toISOString(), label: `Retour en stock — Avoir ${number}`, lines: [{ account: compteOperation("stock_marchandises", "A"), debit: bzR(cost), credit: 0 }, { account: compteOperation("cout_marchandises_vendues"), debit: 0, credit: bzR(cost) }] });
       setProducts((prev) => prev.map((p) => { const l = restock.find((x) => x.productId === p.id); return l ? { ...p, stock: (Number(p.stock) || 0) + Number(back[p.id]) } : p; }));
       setMovements((prev) => [...prev, ...mov]);
     }
@@ -250,7 +251,7 @@ function BzAvoirs({ P }) {
     if (isLocked(today, settings)) { showToast(`Période clôturée jusqu'au ${settings.lockDate}.`); return; }
     const left = bzR(cn.toRefund - cn.refunded);
     if (left <= 0) return;
-    const e = simpleEntry(today, `Remboursement avoir ${cn.number} — ${cn.client}`, "411", mode === "banque" ? "512" : "530", left);
+    const e = simpleEntry(today, `Remboursement avoir ${cn.number} — ${cn.client}`, compteOperation("clients", "haiti"), mode === "banque" ? compteOperation("banque") : compteOperation("caisse"), left);
     e.creditNoteId = cn.entryId;
     setEntries((prev) => [...prev, e]);
     patch(cn.id, { refunded: bzR(cn.refunded + left) });
@@ -292,7 +293,7 @@ function BzAvoirs({ P }) {
     const left = bzR(r.amount - r.settled);
     const today = todayStr();
     if (left <= 0 || isLocked(today, settings)) { if (left > 0) showToast(`Période clôturée jusqu'au ${settings.lockDate}.`); return; }
-    const e = simpleEntry(today, `Remboursement retour ${r.number} — ${r.supplier}`, mode === "banque" ? "512" : "530", "409", left);
+    const e = simpleEntry(today, `Remboursement retour ${r.number} — ${r.supplier}`, mode === "banque" ? compteOperation("banque") : compteOperation("caisse"), compteOperation("fournisseurs_debiteurs"), left);
     e.supplierReturnId = r.entryId;
     setEntries((prev) => [...prev, e]);
     patch(r.id, { settled: r.amount, status: "remboursé" });
@@ -305,7 +306,7 @@ function BzAvoirs({ P }) {
     const target = purchases.find((p) => p.status === "à payer" && p.supplier === r.supplier && p.id !== r.purchaseId && bzR(p.amount) <= left + 0.005) || purchases.find((p) => p.status === "à payer" && p.supplier === r.supplier && bzR(p.amount) <= left + 0.005);
     if (!target) { showToast(`Aucun achat « à payer » de ${r.supplier} dont le montant soit couvert par cet avoir (${fmt(left)}). Utilisez le remboursement.`); return; }
     if (isLocked(today, settings)) { showToast(`Période clôturée jusqu'au ${settings.lockDate}.`); return; }
-    const e = simpleEntry(today, `Compensation retour ${r.number} sur achat « ${target.label} » (${r.supplier})`, "401", "409", bzR(target.amount));
+    const e = simpleEntry(today, `Compensation retour ${r.number} sur achat « ${target.label} » (${r.supplier})`, compteOperation("fournisseurs", "local"), compteOperation("fournisseurs_debiteurs"), bzR(target.amount));
     e.supplierReturnId = r.entryId;
     setEntries((prev) => [...prev, e]);
     setPurchases((prev) => prev.map((p) => (p.id === target.id ? { ...p, status: "payé", compensatedBy: r.number } : p)));
@@ -374,7 +375,7 @@ function BzAcomptes({ P }) {
   const deposits = bizdocs.filter((q) => q.type === "deposit").sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   const expenses = bizdocs.filter((q) => q.type === "expense").sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   const chargeAccounts = accounts.filter((a) => a.type === "Charge").sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
-  const effAcc = x.account || chargeAccounts[0]?.code || "";
+  const effAcc = x.account || ""; // pas de compte par défaut : il doit être choisi (voir v413)
   const patch = (id, p) => setBizdocs((prev) => prev.map((q) => (q.id === id ? { ...q, ...p } : q)));
   const names = [...new Set([...(clients || []).map((c) => c.name), ...invoices.map((i) => i.client)].filter(Boolean))];
   const lockedToday = () => { if (isLocked(todayStr(), settings)) { showToast(`Période clôturée jusqu'au ${settings.lockDate}.`); return true; } return false; };
@@ -385,12 +386,12 @@ function BzAcomptes({ P }) {
     if (!d.client.trim() || !(amt > 0)) { showToast("Indiquez le client et un montant valide."); return; }
     if (lockedToday()) return;
     const id = uid(); const number = bzNextNumber(bizdocs, "deposit"); const today = todayStr();
-    const e = simpleEntry(today, `Acompte ${number} — ${d.client.trim()}`, d.mode === "banque" ? "512" : "530", "419", amt);
+    const e = simpleEntry(today, `Acompte ${number} — ${d.client.trim()}`, d.mode === "banque" ? compteOperation("banque") : compteOperation("caisse"), compteOperation("clients_avances"), amt);
     e.depositId = id;
     setEntries((prev) => [...prev, e]);
     setBizdocs((prev) => [...prev, { id, type: "deposit", number, date: today, createdAt: new Date().toISOString(), client: d.client.trim(), amount: amt, applied: 0, refunded: 0, mode: d.mode, note: d.note, status: "disponible", entryId: e.id }]);
     setD({ client: "", amount: "", mode: "caisse", note: "" });
-    showToast(`Acompte ${number} de ${fmt(amt)} encaissé (compte 419 — avances clients).`);
+    showToast(`Acompte ${number} de ${fmt(amt)} encaissé (compte ${codeAffiche("4191")} — avances clients).`);
     logAudit("Gestion", "Acompte client", `${number} — ${d.client.trim()} — ${fmt(amt)}`);
   };
   const openInv = (client) => bzOpenInvoices(invoices).filter((i) => normalizeClientName(i.client) === normalizeClientName(client));
@@ -403,9 +404,9 @@ function BzAcomptes({ P }) {
     const amt = bzR(Math.min(bzDepositLeft(dep), bzInvBalance(inv)));
     if (amt <= 0) return;
     const today = todayStr();
-    const e = simpleEntry(today, `Imputation acompte ${dep.number} sur ${inv.number} — ${inv.client}`, "419", "411", amt);
+    const e = simpleEntry(today, `Imputation acompte ${dep.number} sur ${inv.number} — ${inv.client}`, compteOperation("clients_avances"), compteOperation("clients", "haiti"), amt);
     e.depositId = dep.id;
-    const pay = { id: uid(), date: today, createdAt: new Date().toISOString(), amount: amt, account: "419", depositId: dep.id };
+    const pay = { id: uid(), date: today, createdAt: new Date().toISOString(), amount: amt, account: compteOperation("clients_avances"), depositId: dep.id };
     const payments = [...(inv.payments || []), pay];
     const paid = payments.reduce((s, p) => s + p.amount, 0);
     setEntries((prev) => [...prev, e]);
@@ -420,7 +421,7 @@ function BzAcomptes({ P }) {
     if (!canEdit) return;
     const left = bzDepositLeft(dep);
     if (left <= 0 || lockedToday()) return;
-    const e = simpleEntry(todayStr(), `Remboursement acompte ${dep.number} — ${dep.client}`, "419", dep.mode === "banque" ? "512" : "530", left);
+    const e = simpleEntry(todayStr(), `Remboursement acompte ${dep.number} — ${dep.client}`, compteOperation("clients_avances"), dep.mode === "banque" ? compteOperation("banque") : compteOperation("caisse"), left);
     e.depositId = dep.id;
     setEntries((prev) => [...prev, e]);
     patch(dep.id, { refunded: bzR(dep.refunded + left), status: "remboursé" });
@@ -447,7 +448,7 @@ function BzAcomptes({ P }) {
   };
   const payExp = (n, mode) => {
     if (!canEdit || lockedToday()) return;
-    const e = simpleEntry(todayStr(), `Remboursement note de frais ${n.number} — ${n.employee}`, "421", mode === "banque" ? "512" : "530", n.amount);
+    const e = simpleEntry(todayStr(), `Remboursement note de frais ${n.number} — ${n.employee}`, compteOperation("remuneration_personnel_dues"), mode === "banque" ? compteOperation("banque") : compteOperation("caisse"), n.amount);
     e.expenseId = n.id;
     setEntries((prev) => [...prev, e]);
     patch(n.id, { status: "remboursée" });
@@ -480,7 +481,7 @@ function BzAcomptes({ P }) {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <BzField label="Employé"><input className={bzInp} style={bzInpS} value={x.employee} data-bz="exp-employee" onChange={(e) => setX({ ...x, employee: e.target.value })} /></BzField>
           <BzField label="Libellé"><input className={bzInp} style={bzInpS} value={x.label} data-bz="exp-label" onChange={(e) => setX({ ...x, label: e.target.value })} /></BzField>
-          <BzField label="Compte de charge"><select className={bzInp} style={bzInpS} value={effAcc} data-bz="exp-account" onChange={(e) => setX({ ...x, account: e.target.value })}>{chargeAccounts.map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}</select></BzField>
+          <BzField label="Compte de charge"><select className={bzInp} style={bzInpS} value={effAcc} data-bz="exp-account" onChange={(e) => setX({ ...x, account: e.target.value })}><option value="">— Choisir un compte de charge —</option>{chargeAccounts.map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}</select></BzField>
           <BzField label="Montant"><input type="number" min="0" className={bzInp} style={bzInpS} value={x.amount} data-bz="exp-amount" onChange={(e) => setX({ ...x, amount: e.target.value })} /></BzField>
         </div>
         <div className="mt-3"><button className="text-sm px-4 py-1.5 rounded" style={bzBtn} data-bz="exp-save" onClick={addExpense}>Soumettre</button></div>
@@ -591,7 +592,7 @@ function BzRecurrent({ P }) {
     const number = await getInvoiceNumber();
     const id = uid();
     const prodList = sink.products;
-    const full = { ...calc, lines: calc.lines.map((l) => { const p = prodList.find((x) => x.id === l.productId); return { ...l, account: p?.account || "706", type: p?.type || "service" }; }) };
+    const full = { ...calc, lines: calc.lines.map((l) => { const p = prodList.find((x) => x.id === l.productId); return { ...l, account: p?.account || compteOperation("prestations_services"), type: p?.type || "service" }; }) };
     const res = bzBuildCreditInvoice({ id, number, date, client, calc: full, products: prodList, settings, taxLabel, source });
     sink.invoices.push(res.invoice); sink.entries.push(res.saleEntry); if (res.cogsEntry) sink.entries.push(res.cogsEntry);
     res.stockLines.forEach((s) => { const p = sink.products.find((x) => x.id === s.productId); if (p) p.stock = (Number(p.stock) || 0) - s.qty; });
@@ -659,7 +660,7 @@ function BzRecurrent({ P }) {
     const open = times.filter((t) => t.projectId === p.id && !t.billed);
     const hours = bzR(open.reduce((s, t) => s + t.hours, 0));
     if (hours <= 0) { showToast("Aucune heure à facturer sur ce projet."); return; }
-    const calc = bzCalcLines([{ productId: "", name: `Projet ${p.name} — ${hours} h`, qty: 1, price: bzR(hours * p.rate), tva: 0, account: "706" }], products, taxActive);
+    const calc = bzCalcLines([{ productId: "", name: `Projet ${p.name} — ${hours} h`, qty: 1, price: bzR(hours * p.rate), tva: 0, account: compteOperation("prestations_services") }], products, taxActive);
     const sink = { invoices: [], entries: [], movements: [], products: products.map((x) => ({ ...x })) };
     let number;
     try { number = await makeInvoice(p.client, today, calc, { type: "project", id: p.id, number: p.number }, sink); } catch (e) { showToast("Impossible d'obtenir un numéro de facture (connexion instable)."); return; }
@@ -729,7 +730,7 @@ function BzBudget({ P }) {
     setBizdocs((prev) => [...prev.filter((d) => !(d.type === "budget" && String(d.year) === String(year) && d.account === effAcc)), { id: uid(), type: "budget", year: Number(year), account: effAcc, amount: amt, createdAt: new Date().toISOString() }]);
     setNb({ account: "", amount: "" }); showToast("Ligne de budget enregistrée.");
   };
-  const cash = bzR(["530", "512"].reduce((s, c) => s + (balances?.[c] || 0), 0));
+  const cash = bzR([compteOperation("caisse"), compteOperation("banque")].reduce((s, c) => s + (balances?.[c] || 0), 0));
   const recurring = [];
   for (const t of bizdocs.filter((d) => d.type === "recurring" && d.active !== false)) {
     let d = t.nextDate; let n = 0;

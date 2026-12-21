@@ -2,6 +2,9 @@
 // @module Compta immobilisations et provisions
 // @depends ASSET_CATEGORIES, _membership, detectAmountAnomaly, fmt, todayStr, uid, useAssistedAnomalyGate
 //   useBrouillon, useEffect, useState
+//   compteOperation
+//   compteEcriture
+//   compteDef, isLocked, planComptableCourant
 // @exports AccrualsPanel, DeferralsPanel, ImmobilisationsPanel, RiskProvisionsPanel
 // ═══ FIN DE L'EN-TÊTE ═══
 // Registre des immobilisations — amortissement linéaire uniquement, dotations
@@ -17,10 +20,11 @@ function suggestDegressiveCoefficient(years) {
   return 2.25;
 }
 
-function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries, role, showToast, logAudit, planTier, recordPendingRecommendation, currentUserEmail }) {
+function ImmobilisationsPanel({ accounts, setAccounts, settings, assets, setAssets, entries, setEntries, role, showToast, logAudit, planTier, recordPendingRecommendation, currentUserEmail }) {
   const canEdit = role !== "Vendeur";
   const [form, setForm] = useBrouillon("immo-form-1", { name: "", categoryIdx: "0", acquisitionDate: todayStr(), originalValue: "", usefulLifeYears: "5", paymentMode: "caisse", method: "lineaire", degressiveRate: "" });
   const [genDate, setGenDate] = useState(todayStr());
+  const [cess, setCess] = useBrouillon("immo-cession-1", { assetId: "", date: todayStr(), price: "", mode: "banque" });
   const anomalyGate = useAssistedAnomalyGate();
 
   // Taux suggéré recalculé à chaque changement de durée, tant que l'utilisateur n'a
@@ -58,17 +62,17 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
       return;
     }
     const category = ASSET_CATEGORIES[Number(form.categoryIdx)];
-    const payAccount = form.paymentMode === "caisse" ? "530" : form.paymentMode === "banque" ? "512" : "404";
+    const payAccount = form.paymentMode === "caisse" ? compteOperation("caisse") : form.paymentMode === "banque" ? compteOperation("banque") : compteOperation("fournisseurs_immobilisations");
     const commit = () => {
     const entry = {
       id: uid(), date: form.acquisitionDate, createdAt: new Date().toISOString(),
       label: `Acquisition immobilisation — ${form.name}`,
-      lines: [{ account: category.assetAccount, debit: value, credit: 0 }, { account: payAccount, debit: 0, credit: value }],
+      lines: [{ account: compteEcriture(category.assetAccount), debit: value, credit: 0 }, { account: payAccount, debit: 0, credit: value }],
     };
     setEntries((prev) => [...prev, entry]);
     setAssets((prev) => [...prev, {
       id: uid(), name: form.name.trim(), categoryLabel: category.label,
-      assetAccount: category.assetAccount, depreciationAccount: category.depreciationAccount,
+      assetAccount: compteEcriture(category.assetAccount), depreciationAccount: compteEcriture(category.depreciationAccount),
       acquisitionDate: form.acquisitionDate, originalValue: value, usefulLifeYears: years,
       method: form.method, degressiveRate,
       accumulatedDepreciation: 0, lastDepreciationDate: null, createdAt: new Date().toISOString(),
@@ -107,6 +111,7 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
     let count = 0, total = 0;
     const newEntries = [];
     const updatedAssets = assets.map((a) => {
+      if (a.cededAt) return a;
       const remaining = a.originalValue - (a.accumulatedDepreciation || 0);
       if (remaining <= 0) return a;
       const since = a.lastDepreciationDate || a.acquisitionDate;
@@ -123,7 +128,7 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
       newEntries.push({
         id: uid(), date: genDate, createdAt: new Date().toISOString(),
         label: `Dotation amortissement — ${a.name}`,
-        lines: [{ account: "6811", debit: dotation, credit: 0 }, { account: a.depreciationAccount, debit: 0, credit: dotation }],
+        lines: [{ account: compteOperation("dotations_amortissements", ["2183", "2184", "3601", "3602"].includes(a.assetAccount) ? "bureau" : "autres"), debit: dotation, credit: 0 }, { account: compteEcriture(a.depreciationAccount), debit: 0, credit: dotation }],
       });
       count += 1; total += dotation;
       return { ...a, accumulatedDepreciation: (a.accumulatedDepreciation || 0) + dotation, lastDepreciationDate: genDate };
@@ -136,6 +141,59 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
     setAssets(updatedAssets);
     logAudit("Comptabilité", "Génération dotations amortissements", `${count} immobilisation(s), total ${fmt(total)}`);
     showToast(`${count} dotation(s) générée(s), total ${fmt(total)}.`);
+  };
+
+  // Cession : sortie du bien et de ses amortissements, plus-value ou moins-value.
+  // Plan actuel : prix en 775 et valeur comptable en 675 (méthode brute). PCN : seule la plus-value
+  // (6851) ou la moins-value (7851) est inscrite, nette ; à confirmer par l'expert-comptable.
+  const cedables = assets.filter((a) => !a.cededAt);
+  const cessionAsset = cedables.find((x) => String(x.id) === String(cess.assetId)) || null;
+  const cessionApercu = (() => {
+    if (!cessionAsset) return null;
+    const accum = cessionAsset.accumulatedDepreciation || 0;
+    const vnc = Math.round((cessionAsset.originalValue - accum) * 100) / 100;
+    const price = Number(cess.price || 0);
+    return { vnc, resultat: Math.round((price - vnc) * 100) / 100 };
+  })();
+  const ceder = () => {
+    const a = cessionAsset;
+    if (!a) { showToast("Choisissez l'immobilisation à céder."); return; }
+    if (cess.price === "" || !(Number(cess.price) >= 0)) { showToast("Renseignez le prix de cession (0 pour une mise au rebut)."); return; }
+    if (cess.date < a.acquisitionDate) { showToast("La date de cession ne peut pas précéder l'acquisition."); return; }
+    if (isLocked(cess.date, settings)) { showToast("La période comptable est clôturée jusqu'au " + settings.lockDate + " inclus : impossible d'enregistrer une cession à cette date."); return; }
+    if (a.lastDepreciationDate && cess.date < a.lastDepreciationDate) { showToast("Des dotations sont déjà enregistrées après cette date : choisissez une date de cession postérieure."); return; }
+    const remaining = a.originalValue - (a.accumulatedDepreciation || 0);
+    const since = a.lastDepreciationDate || a.acquisitionDate;
+    if (remaining > 0 && monthsBetween(since, cess.date) > 0) { showToast("Générez d'abord les dotations jusqu'au " + cess.date + ", puis enregistrez la cession."); return; }
+    const price = Math.round(Number(cess.price) * 100) / 100;
+    const accum = a.accumulatedDepreciation || 0;
+    const vnc = Math.round((a.originalValue - accum) * 100) / 100;
+    const resultat = Math.round((price - vnc) * 100) / 100;
+    const encaisse = cess.mode === "caisse" ? compteOperation("caisse") : cess.mode === "banque" ? compteOperation("banque") : compteOperation("creances_cessions_immo");
+    const lines = [];
+    if (price > 0) lines.push({ account: encaisse, debit: price, credit: 0 });
+    if (accum > 0) lines.push({ account: compteEcriture(a.depreciationAccount), debit: accum, credit: 0 });
+    lines.push({ account: compteEcriture(a.assetAccount), debit: 0, credit: a.originalValue });
+    const defs = [];
+    const produits = compteDef({ code: "775", name: "Produits des cessions d'éléments d'actif", type: "Produit" });
+    const valeurs = compteDef({ code: "675", name: "Valeurs comptables des éléments cédés", type: "Charge" });
+    if (planComptableCourant() === "pcn") {
+      if (resultat > 0) { lines.push({ account: produits.code, debit: 0, credit: resultat }); defs.push(produits); }
+      else if (resultat < 0) { lines.push({ account: valeurs.code, debit: -resultat, credit: 0 }); defs.push(valeurs); }
+    } else {
+      if (price > 0) { lines.push({ account: produits.code, debit: 0, credit: price }); defs.push(produits); }
+      if (vnc > 0) { lines.push({ account: valeurs.code, debit: vnc, credit: 0 }); defs.push(valeurs); }
+    }
+    if (cess.mode === "creance" && price > 0) defs.push(compteDef({ code: "462", name: "Créances sur cessions d'immobilisations", type: "Actif" }));
+    if (lines.some((l) => !l.account)) { showToast("Un compte de la cession n'existe pas dans le plan comptable de l'entreprise."); return; }
+    const manquants = defs.filter((d) => !accounts.some((x) => x.code === d.code));
+    if (manquants.length) setAccounts((prev) => [...prev, ...manquants.filter((d) => !prev.some((x) => x.code === d.code)).map((d) => ({ code: d.code, name: d.name, type: d.type }))]);
+    const entry = { id: uid(), date: cess.date, createdAt: new Date().toISOString(), label: `Cession immobilisation — ${a.name}`, lines };
+    setEntries((prev) => [...prev, entry]);
+    setAssets((prev) => prev.map((x) => (x.id === a.id ? { ...x, cededAt: cess.date, cessionPrice: price, cessionEntryId: entry.id } : x)));
+    logAudit("Comptabilité", "Cession immobilisation", `${a.name} : prix ${fmt(price)}, valeur nette ${fmt(vnc)}`);
+    showToast(resultat > 0 ? `Cession enregistrée : plus-value de ${fmt(resultat)}.` : resultat < 0 ? `Cession enregistrée : moins-value de ${fmt(-resultat)}.` : "Cession enregistrée : sans plus-value ni moins-value.");
+    setCess({ assetId: "", date: todayStr(), price: "", mode: "banque" });
   };
 
   return (
@@ -236,12 +294,12 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
             </thead>
             <tbody>
               {assets.map((a) => {
-                const remaining = a.originalValue - (a.accumulatedDepreciation || 0);
+                const remaining = a.cededAt ? 0 : a.originalValue - (a.accumulatedDepreciation || 0);
                 const since = a.lastDepreciationDate || a.acquisitionDate;
                 const monthsToCount = remaining > 0 ? monthsBetween(since, genDate) : 0;
                 return (
                 <tr key={a.id}>
-                  <td className="py-2 pl-3 pr-1" style={{ color: "#152238", borderLeft: "3px solid #1D9E75" }}>{a.name}</td>
+                  <td className="py-2 pl-3 pr-1" style={{ color: "#152238", borderLeft: "3px solid #1D9E75" }}>{a.name}{a.cededAt ? <span className="text-xs ml-2" style={{ color: "#A6432F" }}>cédée le {a.cededAt}</span> : null}</td>
                   <td className="py-2 px-3" style={{ color: "#152238" }}>{a.categoryLabel}</td>
                   <td className="py-2 px-3 text-xs" style={{ color: "#7A7460" }}>{a.method === "degressif" ? `Dégressif (${Math.round((a.degressiveRate || 0) * 10000) / 100}%)` : "Linéaire"}</td>
                   <td className="py-2 px-3 tabular" style={{ color: "#152238" }}>{a.acquisitionDate}</td>
@@ -257,6 +315,48 @@ function ImmobilisationsPanel({ accounts, assets, setAssets, entries, setEntries
           </div>
         )}
       </div>
+
+      {canEdit && cedables.length > 0 && (
+        <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }} data-testid="cession-form">
+          <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Céder une immobilisation</div>
+          <p className="text-xs mb-3" style={{ color: "#8A8370" }}>Sort le bien et ses amortissements du bilan et calcule la plus-value ou la moins-value. Générez d'abord les dotations jusqu'à la date de cession. Prix à 0 : mise au rebut.</p>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+            <div>
+              <label className="text-xs" style={{ color: "#8A8370" }}>Immobilisation</label>
+              <select data-testid="cession-bien" value={cess.assetId} onChange={(e) => setCess({ ...cess, assetId: e.target.value })}
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                <option value="">— Sélectionner —</option>
+                {cedables.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs" style={{ color: "#8A8370" }}>Date de cession</label>
+              <input data-testid="cession-date" type="date" value={cess.date} max={todayStr()} onChange={(e) => setCess({ ...cess, date: e.target.value })}
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }} />
+            </div>
+            <div>
+              <label className="text-xs" style={{ color: "#8A8370" }}>Prix de cession</label>
+              <input data-testid="cession-prix" type="number" min="0" value={cess.price} onChange={(e) => setCess({ ...cess, price: e.target.value })} placeholder="0"
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
+            </div>
+            <div>
+              <label className="text-xs" style={{ color: "#8A8370" }}>Encaissement</label>
+              <select data-testid="cession-mode" value={cess.mode} onChange={(e) => setCess({ ...cess, mode: e.target.value })}
+                className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                <option value="caisse">Caisse</option>
+                <option value="banque">Banque</option>
+                <option value="creance">À encaisser (créance)</option>
+              </select>
+            </div>
+          </div>
+          {cessionApercu && (
+            <div className="text-xs mb-3" style={{ color: "#7A7460" }} data-testid="cession-apercu">
+              Valeur nette comptable : {fmt(cessionApercu.vnc)} · {cessionApercu.resultat > 0 ? "plus-value" : cessionApercu.resultat < 0 ? "moins-value" : "résultat nul"} : {fmt(Math.abs(cessionApercu.resultat))}
+            </div>
+          )}
+          <button data-testid="cession-enregistrer" onClick={ceder} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238" }}>Enregistrer la cession</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -443,8 +543,8 @@ function DeferralsPanel({ accounts, deferrals, setDeferrals, entries, setEntries
     }
     const counterAccount = form.type === "charge" ? "486" : "487";
     const payAccount = form.type === "charge"
-      ? (form.paymentMode === "caisse" ? "530" : form.paymentMode === "banque" ? "512" : "401")
-      : (form.paymentMode === "caisse" ? "530" : form.paymentMode === "banque" ? "512" : "411");
+      ? (form.paymentMode === "caisse" ? compteOperation("caisse") : form.paymentMode === "banque" ? compteOperation("banque") : compteOperation("fournisseurs", "local"))
+      : (form.paymentMode === "caisse" ? compteOperation("caisse") : form.paymentMode === "banque" ? compteOperation("banque") : compteOperation("clients", "haiti"));
     const commit = () => {
     const entry = {
       id: uid(), date: form.startDate, createdAt: new Date().toISOString(),
@@ -645,7 +745,7 @@ function RiskProvisionsPanel({ accounts, riskProvisions, setRiskProvisions, entr
       const entry = {
         id: uid(), date: form.date, createdAt: new Date().toISOString(),
         label: `Dotation provision pour risque — ${form.label}`,
-        lines: [{ account: "6815", debit: amount, credit: 0 }, { account: "151", debit: 0, credit: amount }],
+        lines: [{ account: compteOperation("dotations_provisions_risques"), debit: amount, credit: 0 }, { account: compteOperation("provisions_risques"), debit: 0, credit: amount }],
       };
       setEntries((prev) => [...prev, entry]);
       setRiskProvisions((prev) => [...prev, { id: uid(), label: form.label.trim(), date: form.date, currentAmount: amount, status: "en_cours", createdAt: new Date().toISOString() }]);
@@ -682,8 +782,8 @@ function RiskProvisionsPanel({ accounts, riskProvisions, setRiskProvisions, entr
       id: uid(), date: todayStr(), createdAt: new Date().toISOString(),
       label: `${isDotation ? "Dotation" : "Reprise"} provision pour risque — ${provision.label}`,
       lines: isDotation
-        ? [{ account: "6815", debit: delta, credit: 0 }, { account: "151", debit: 0, credit: delta }]
-        : [{ account: "151", debit: -delta, credit: 0 }, { account: "7815", debit: 0, credit: -delta }],
+        ? [{ account: compteOperation("dotations_provisions_risques"), debit: delta, credit: 0 }, { account: compteOperation("provisions_risques"), debit: 0, credit: delta }]
+        : [{ account: compteOperation("provisions_risques"), debit: -delta, credit: 0 }, { account: compteOperation("reprises_provisions_risques"), debit: 0, credit: -delta }],
     };
     setEntries((prev) => [...prev, entry]);
     setRiskProvisions((prev) => prev.map((p) => (p.id === provision.id ? { ...p, currentAmount: newAmount, status: newAmount === 0 ? "close" : "en_cours" } : p)));
@@ -699,7 +799,7 @@ function RiskProvisionsPanel({ accounts, riskProvisions, setRiskProvisions, entr
     const entry = {
       id: uid(), date: todayStr(), createdAt: new Date().toISOString(),
       label: `Reprise provision pour risque — ${provision.label}`,
-      lines: [{ account: "151", debit: -delta, credit: 0 }, { account: "7815", debit: 0, credit: -delta }],
+      lines: [{ account: compteOperation("provisions_risques"), debit: -delta, credit: 0 }, { account: compteOperation("reprises_provisions_risques"), debit: 0, credit: -delta }],
     };
     setEntries((prev) => [...prev, entry]);
     setRiskProvisions((prev) => prev.map((p) => (p.id === provision.id ? { ...p, currentAmount: 0, status: "close" } : p)));

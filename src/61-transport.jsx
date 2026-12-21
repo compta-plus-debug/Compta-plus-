@@ -1,8 +1,10 @@
 // ═══ MODULE ═══
 // @module Transport
-// @depends EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+// @depends compteNature, MSG_NATURE_SANS_COMPTE, EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+//   cleTaxeCollectee
 //   ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useBrouillon
 //   useState
+//   compteOperation
 // @exports TransportModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Transport et logistique : véhicules et échéances, chauffeurs, clients, voyages (bordereau imprimable), factures (A4 ou ticket),
@@ -12,23 +14,23 @@
 // Comptabilité (tout en gourdes) :
 //  • facture de voyage(s) : Débit 411 (total) / Crédit 706 (prestations de services) et 445 (TCA, seulement si activée) ;
 //  • encaissement : Débit caisse ou banque / Crédit 411 ;
-//  • dépense d'un véhicule : Débit 6053 carburant, 6242 entretien et réparations, 6252 assurance du véhicule, 618 autres frais /
+//  • dépense d'un véhicule : Débit 60612 carburant, 61552 entretien et réparations, 6163 assurance du véhicule, 6248 autres frais /
 //    Crédit caisse, banque ou 401 (à payer) ;
 //  • toute annulation passe une écriture inverse.
-// Les comptes 6053, 6242, 6252 et 618 sont à confirmer avec l'expert-comptable.
+// Les comptes 60612, 61552, 6163 et 6248 sont à confirmer avec l'expert-comptable.
 
 const TR_STATUTS = [["planifie", "Planifié"], ["encours", "En route"], ["livre", "Livré"], ["annule", "Annulé"]];
-const TR_DEPENSES = [["carburant", "Carburant", "6053"], ["entretien", "Entretien et réparations", "6242"], ["assurance", "Assurance du véhicule", "6252"], ["autre", "Autres frais (péages, stationnement, vignette…)", "618"]];
+const TR_DEPENSES = [["carburant", "Carburant", "60612"], ["entretien", "Entretien et réparations", "61552"], ["assurance", "Assurance du véhicule", "6163"], ["autre", "Autres frais (péages, stationnement, vignette…)", "6248"]];
 const TR_COMPTES = {
   "411": { name: "Clients", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   "706": { name: "Prestations de services", type: "Produit" },
-  "6053": { name: "Carburant et lubrifiants", type: "Charge" },
-  "6242": { name: "Entretien et réparations du matériel de transport", type: "Charge" },
-  "6252": { name: "Assurance du matériel de transport", type: "Charge" },
-  "618": { name: "Autres frais de transport", type: "Charge" },
+  "60612": { name: "Carburant et lubrifiants", type: "Charge" },
+  "61552": { name: "Entretien et réparations du matériel de transport", type: "Charge" },
+  "6163": { name: "Assurance du matériel de transport", type: "Charge" },
+  "6248": { name: "Autres frais de transport", type: "Charge" },
   "512": { name: "Banque", type: "Actif" },
   "530": { name: "Caisse", type: "Actif" },
 };
@@ -91,7 +93,7 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
   const nomClient = (id) => (clients.find((x) => x.id === id) || {}).name || "—";
   const nomVeh = (id) => { const v = vehicles.find((x) => x.id === id); return v ? v.plate : "—"; };
   const nomChauf = (id) => (drivers.find((x) => x.id === id) || {}).name || "—";
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setTransport((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   const ajouter = (rec) => setTransport((prev) => [...(prev || []), rec]);
   const ecrire = (date, label, lines, dossierId) => {
@@ -312,8 +314,8 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
     const tca = tcaOn ? trR2(ht * tcaRate / 100) : 0;
     const total = trR2(ht + tca);
     const number = numero("FT", invoices, today);
-    trAjouterComptes(accounts, setAccounts, ["411", "706", ...(tca > 0 ? ["405"] : [])]);
-    const e = ecrire(today, "Facture " + number + " — " + nomClient(clientId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: ht }, ...(tca > 0 ? [{ account: "405", debit: 0, credit: tca }] : [])], number);
+    trAjouterComptes(accounts, setAccounts, [compteOperation("clients", "haiti"), compteOperation("prestations_services"), ...(tca > 0 ? [cleTaxeCollectee()] : [])]);
+    const e = ecrire(today, "Facture " + number + " — " + nomClient(clientId), [{ account: compteOperation("clients", "haiti"), debit: total, credit: 0 }, { account: compteOperation("prestations_services"), debit: 0, credit: ht }, ...(tca > 0 ? [{ account: cleTaxeCollectee(), debit: 0, credit: tca }] : [])], number);
     const id = trId();
     const inv = { type: "invoice", id, number, date: today, clientId, tripIds: liste.map((t) => t.id), lines: liste.map((t) => ({ id: trId(), tripId: t.id, label: t.number + " — " + t.from + " → " + t.to + " (" + nomVeh(t.vehicleId) + ")", amount: t.price })), ht, tcaRate, tca, total, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" };
     setTransport((prev) => [...(prev || []).map((r) => (liste.some((t) => t.id === r.id) ? { ...r, invoiceId: id } : r)), inv]);
@@ -332,8 +334,8 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
     if (amount > s.reste + 0.004) { showToast("Le montant dépasse le reste à payer (" + fmt(s.reste) + ")."); return; }
     if (!verifDate(pp.date, "enregistrer cet encaissement")) return;
     const cpt = compteMode(pp.mode === "banque" ? "banque" : "caisse");
-    trAjouterComptes(accounts, setAccounts, [cpt, "411"]);
-    const e = ecrire(pp.date, "Encaissement " + inv.number + " — " + nomClient(inv.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: "411", debit: 0, credit: amount }], inv.id);
+    trAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients", "haiti")]);
+    const e = ecrire(pp.date, "Encaissement " + inv.number + " — " + nomClient(inv.clientId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: amount }], inv.id);
     maj(inv.id, (r) => ({ ...r, payments: [...(r.payments || []), { id: trId(), date: pp.date, amount, mode: pp.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
     setPp({ ...pp, amount: "" }); showToast("Encaissement de " + fmt(amount) + " enregistré."); logAudit("Transport", "Encaissement", inv.number + " — " + fmt(amount));
   };
@@ -459,7 +461,8 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
     if (fd.mode === "apayer" && !fd.supplier.trim()) { showToast("Pour une dépense à payer plus tard, indiquez le fournisseur."); return; }
     if (!verifDate(fd.date, "enregistrer cette dépense")) return;
     const def = TR_DEPENSES.find((x) => x[0] === fd.kind) || TR_DEPENSES[0];
-    const compte = def[2], cpt = compteMode(fd.mode);
+    const compte = compteNature(def[2]), cpt = compteMode(fd.mode);
+    if (!compte) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const label = fd.label.trim() || def[1];
     trAjouterComptes(accounts, setAccounts, [compte, cpt]);
     const e = ecrire(fd.date, "Véhicule " + nomVeh(fd.vehicleId) + " — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fd.vehicleId);
@@ -485,8 +488,8 @@ function TransportModule({ suppliers, transport, setTransport, entries, setEntri
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     if (rg.date < x.date) { showToast("Le règlement ne peut pas précéder la dépense."); return; }
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    trAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (x.supplier || "fournisseur") + " — " + x.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], x.vehicleId);
+    trAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (x.supplier || "fournisseur") + " — " + x.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], x.vehicleId);
     maj(x.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: trId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Transport", "Dette réglée", (x.supplier || "") + " — " + fmt(amount));
   };

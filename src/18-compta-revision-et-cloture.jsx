@@ -1,10 +1,13 @@
 // ═══ MODULE ═══
 // @module Compta revision et cloture
-// @depends EC_BALANCE_COLS, EC_JOURNAL_COLS, EC_PLAN_COLS, EC_TARGETS, FileDown, MENTION_EXPERT
+// @depends codeAffiche, EC_BALANCE_COLS, EC_JOURNAL_COLS, EC_PLAN_COLS, EC_TARGETS, FileDown, MENTION_EXPERT
+//   planComptableCourant, compteOperation
 //   _membership, applyLettrage, bankRecoCompute, bkBuildFile, ecBalanceRows, ecChecks, ecCsv
 //   ecDownloadCsv, ecFmt, ecJournalRows, ecPlanRows, ecSortEntries, fmt, lettrageLines
 //   lettrageSuggest, nextLetterCode, rcR2, removeLettrage, rpSave, stockReconcile, supabase
 //   todayStr, uid, useEffect, useMemo, useState
+//   compteOperation
+//   estCompteCapitalAssocie, estCompteDividendes, radicalDividendes, soldeReportANouveau
 // @exports AffectationResultatPanel, BankReconciliationPanel, ClotureAnnuellePanel, LettragePanel
 //   RevisionPanel
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -194,8 +197,8 @@ function RevisionPanel({ accounts, entries, invoices, settings, role, isAccounta
 
 function BankReconciliationPanel({ accounts, entries, setEntries, settings, setSettings, role, showToast, logAudit }) {
   const canEdit = role === "Administrateur" || role === "Éditeur";
-  const bankAccounts = accounts.filter((a) => /^51/.test(a.code));
-  const [account, setAccount] = useState((bankAccounts.find((a) => a.code === "512") || bankAccounts[0] || { code: "512" }).code);
+  const bankAccounts = accounts.filter((a) => (planComptableCourant() === "pcn" ? /^11\d/ : /^51/).test(a.code));
+  const [account, setAccount] = useState((bankAccounts.find((a) => a.code === compteOperation("banque")) || bankAccounts[0] || { code: compteOperation("banque") }).code);
   const [date, setDate] = useState(todayStr());
   const [stmt, setStmt] = useState("");
   const r = useMemo(() => bankRecoCompute(entries, account, date, stmt), [entries, account, date, stmt]);
@@ -276,8 +279,8 @@ function BankReconciliationPanel({ accounts, entries, setEntries, settings, setS
 
 function LettragePanel({ accounts, entries, setEntries, role, showToast, logAudit }) {
   const canEdit = role === "Administrateur" || role === "Éditeur";
-  const tiers = accounts.filter((a) => /^4/.test(a.code));
-  const [account, setAccount] = useState((tiers.find((a) => a.code === "411") || tiers[0] || { code: "411" }).code);
+  const tiers = accounts.filter((a) => (planComptableCourant() === "pcn" ? /^(13|41)/ : /^4/).test(a.code));
+  const [account, setAccount] = useState((tiers.find((a) => a.code === compteOperation("clients", "haiti")) || tiers[0] || { code: compteOperation("clients", "haiti") }).code);
   const [onlyOpen, setOnlyOpen] = useState(true);
   const [sel, setSel] = useState([]);
   const lines = useMemo(() => lettrageLines(entries, account), [entries, account]);
@@ -406,7 +409,7 @@ function ClotureAnnuellePanel({ accounts, entries, setEntries, settings, setSett
       if (lateEntries > 0) return [{ ok: true, level: "info", label: "Contrôle du stock non fait : des écritures sont postérieures à la date de clôture (le stock en rayon est celui d'aujourd'hui)." }];
       const rec = stockReconcile(products, accounts, entries, settings);
       if (!rec) return [];
-      return [{ ok: rec.ok, level: "warn", label: rec.ok ? "Le stock en rayon correspond au compte 370." : `Le stock en rayon (${fmt(rec.stockValue)}) ne correspond pas au compte 370 (${fmt(rec.bal370)}) : écart ${fmt(rec.gap)}. Faites un inventaire physique ou régularisez avant de clôturer.` }];
+      return [{ ok: rec.ok, level: "warn", label: rec.ok ? `Le stock en rayon correspond au compte ${codeAffiche("370")}.` : `Le stock en rayon (${fmt(rec.stockValue)}) ne correspond pas au compte ${codeAffiche("370")} (${fmt(rec.bal370)}) : écart ${fmt(rec.gap)}. Faites un inventaire physique ou régularisez avant de clôturer.` }];
     })(),
   ];
   const closingBlocked = preChecks.some((c) => !c.ok && c.level === "error");
@@ -426,8 +429,8 @@ function ClotureAnnuellePanel({ accounts, entries, setEntries, settings, setSett
     produitLines.forEach((a) => lines.push({ account: a.code, debit: -periodBalances[a.code], credit: 0 }));
     // Le résultat s'équilibre sur le Report à nouveau : au crédit si bénéfice
     // (augmente les capitaux propres), au débit si perte (les diminue).
-    if (resultat >= 0) lines.push({ account: "110", debit: 0, credit: resultat });
-    else lines.push({ account: "110", debit: -resultat, credit: 0 });
+    if (resultat >= 0) lines.push({ account: compteOperation("report_a_nouveau", "crediteur"), debit: 0, credit: resultat });
+    else lines.push({ account: compteOperation("report_a_nouveau", "debiteur"), debit: -resultat, credit: 0 });
     const entry = {
       id: uid(), date: closingDate, createdAt: new Date().toISOString(),
       label: `Clôture de l'exercice au ${closingDate} — Résultat : ${fmt(resultat)}`,
@@ -552,9 +555,9 @@ function ClotureAnnuellePanel({ accounts, entries, setEntries, settings, setSett
 // la trace de ce qui reste à verser, jusqu'au règlement effectif.
 function AffectationResultatPanel({ accounts, setAccounts, entries, setEntries, balances, settings, role, showToast, logAudit, planTier, currentUserEmail, pendingApprovals, setPendingApprovals }) {
   const canEdit = role === "Administrateur";
-  const associateAccounts = accounts.filter((a) => /^101\.\d+$/.test(a.code)).map((a) => ({ ...a, solde: -(balances[a.code] || 0) }));
+  const associateAccounts = accounts.filter((a) => estCompteCapitalAssocie(a.code)).map((a) => ({ ...a, solde: -(balances[a.code] || 0) }));
   const totalCapital = associateAccounts.reduce((s, a) => s + a.solde, 0);
-  const reportBalance = -(balances["110"] || 0);
+  const reportBalance = -soldeReportANouveau(balances);
   const [form, setForm] = useState({ date: todayStr(), reserveAmount: "", dividendTotal: "" });
   const [manualSplit, setManualSplit] = useState({});
 
@@ -578,17 +581,17 @@ function AffectationResultatPanel({ accounts, setAccounts, entries, setEntries, 
     proposedSplit.forEach((a) => {
       if (a.proposed > 0) {
         const n = a.code.split(".")[1];
-        const divCode = `457.${n}`;
+        const divCode = `${radicalDividendes()}.${n}`;
         if (!accounts.some((acc) => acc.code === divCode)) {
           accountsToAdd.push({ code: divCode, name: `Dividendes à payer — ${a.name.replace(/^Capital — /, "")}`, type: "Passif" });
         }
       }
     });
 
-    const lines = [{ account: "110", debit: totalAffecte, credit: 0 }];
-    if (reserveAmount > 0) lines.push({ account: "106", debit: 0, credit: reserveAmount });
+    const lines = [{ account: compteOperation("report_a_nouveau", "crediteur"), debit: totalAffecte, credit: 0 }];
+    if (reserveAmount > 0) lines.push({ account: compteOperation("reserves", "statutaire"), debit: 0, credit: reserveAmount });
     proposedSplit.forEach((a) => {
-      if (a.proposed > 0) lines.push({ account: `457.${a.code.split(".")[1]}`, debit: 0, credit: a.proposed });
+      if (a.proposed > 0) lines.push({ account: `${radicalDividendes()}.${a.code.split(".")[1]}`, debit: 0, credit: a.proposed });
     });
     const entry = {
       id: uid(), date: form.date, createdAt: new Date().toISOString(),
@@ -625,7 +628,7 @@ function AffectationResultatPanel({ accounts, setAccounts, entries, setEntries, 
     setManualSplit({});
   };
 
-  const pendingDividends = accounts.filter((a) => /^457\.\d+$/.test(a.code)).map((a) => ({ ...a, solde: -(balances[a.code] || 0) })).filter((a) => a.solde > 0.01);
+  const pendingDividends = accounts.filter((a) => estCompteDividendes(a.code)).map((a) => ({ ...a, solde: -(balances[a.code] || 0) })).filter((a) => a.solde > 0.01);
 
   const verserDividende = (divAccount, payAccount) => {
     const entry = {
@@ -721,8 +724,8 @@ function AffectationResultatPanel({ accounts, setAccounts, entries, setEntries, 
               <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded" style={{ border: "1px solid #F3EFE3" }}>
                 <span className="text-sm">{a.name.replace(/^Dividendes à payer — /, "")} — <span className="tabular font-medium">{fmt(a.solde)}</span></span>
                 <div className="flex gap-2">
-                  <button onClick={() => verserDividende(a, "530")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Verser (caisse)</button>
-                  <button onClick={() => verserDividende(a, "512")} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Verser (banque)</button>
+                  <button onClick={() => verserDividende(a, compteOperation("caisse"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Verser (caisse)</button>
+                  <button onClick={() => verserDividende(a, compteOperation("banque"))} className="text-xs px-2 py-1 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>Verser (banque)</button>
                 </div>
               </div>
             ))}

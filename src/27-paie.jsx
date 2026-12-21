@@ -1,9 +1,10 @@
 // ═══ MODULE ═══
 // @module Paie
-// @depends AssistedPrincipleReminder, FISCAL_RULES_VALIDATED, Pencil, PendingRecommendationsBanner
+// @depends codeAffiche, AssistedPrincipleReminder, FISCAL_RULES_VALIDATED, Pencil, PendingRecommendationsBanner
 //   RecordedStamp, RotateCcw, _membership, detectAmountAnomaly, downloadTablePDF, fmt
 //   isFutureDate, isLocked, rangModule, todayStr, uid, useAssistedAnomalyGate, useBackNav
-//   useEffect, useState
+//   useEffect, useState, compteOperation
+//   planComptableCourant
 // @exports PayrollModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // ── Chantier C : cotisations de paie à taux paramétrables ───────────────────
@@ -106,7 +107,7 @@ function PayrollRatesPanel({ settings, setSettings, role, showToast, logAudit })
           <div className="sm:col-span-2"><button onClick={add} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238" }} data-testid="payroll-rate-add">Ajouter la cotisation</button></div>
         </div>
       )}
-      <p className="text-xs mt-4" style={{ color: "#8A8370" }}>Les retenues salariales vont au compte 431 (à payer) ; la part patronale est inscrite en charge sociale (645) avec le même compte 431. Le montant est calculé sur le total brut de chaque bulletin, et reste modifiable à la main bulletin par bulletin.</p>
+      <p className="text-xs mt-4" style={{ color: "#8A8370" }}>Les retenues salariales vont au compte {codeAffiche("431")} (à payer) ; la part patronale est inscrite en charge sociale ({codeAffiche("645")}) avec le même compte {codeAffiche("431")}. Le montant est calculé sur le total brut de chaque bulletin, et reste modifiable à la main bulletin par bulletin.</p>
     </div>
   );
 }
@@ -213,6 +214,7 @@ function PayrollModule({ accounts, setAccounts, entries, setEntries, employees, 
   // toucher aux comptes déjà là — ajout silencieux et sans risque au premier accès
   // au module, y compris pour une entreprise créée avant son existence.
   useEffect(() => {
+    if (planComptableCourant() !== "actuel") return;
     const missing = [];
     if (!accounts.some((a) => a.code === "425")) missing.push({ code: "425", name: "Avances et acomptes au personnel", type: "Actif" });
     if (!accounts.some((a) => a.code === "431")) missing.push({ code: "431", name: "Charges sociales et fiscales à payer", type: "Passif" });
@@ -306,11 +308,11 @@ function PayrollModule({ accounts, setAccounts, entries, setEntries, employees, 
       return;
     }
     const commitAdvance = () => {
-    const payAccount = advForm.paymentMode === "banque" ? "512" : "530";
+    const payAccount = advForm.paymentMode === "banque" ? compteOperation("banque") : compteOperation("caisse");
     const advanceId = uid();
     const advanceEntry = {
       id: advanceId, date: advForm.date, createdAt: new Date().toISOString(), label: `Avance sur salaire — ${emp.name}`,
-      lines: [{ account: "425", debit: Number(advForm.amount), credit: 0 }, { account: payAccount, debit: 0, credit: Number(advForm.amount) }],
+      lines: [{ account: compteOperation("avances_personnel"), debit: Number(advForm.amount), credit: 0 }, { account: payAccount, debit: 0, credit: Number(advForm.amount) }],
     };
     const newAdvance = {
       id: advanceId, employeeId: emp.id, employeeName: emp.name, date: advForm.date, createdAt: new Date().toISOString(),
@@ -420,12 +422,12 @@ function PayrollModule({ accounts, setAccounts, entries, setEntries, employees, 
     if (netTotal < -0.001) { showToast("Le net à payer est négatif — réduisez les déductions ou le remboursement d'avance."); return; }
 
     const commitPayslip = () => {
-    const payAccount = payForm.paymentMode === "banque" ? "512" : "530";
+    const payAccount = payForm.paymentMode === "banque" ? compteOperation("banque") : compteOperation("caisse");
     const deduction = effectiveDeduction;
-    const lines = [{ account: "641", debit: grossTotal, credit: 0 }];
-    if (employerCharges > 0) lines.push({ account: "645", debit: employerCharges, credit: 0 });
-    if (deduction + employerCharges > 0) lines.push({ account: "431", debit: 0, credit: prR2(deduction + employerCharges) });
-    if (advanceRepayment > 0) lines.push({ account: "425", debit: 0, credit: advanceRepayment });
+    const lines = [{ account: compteOperation("charges_personnel", "administration"), debit: grossTotal, credit: 0 }];
+    if (employerCharges > 0) lines.push({ account: compteOperation("charges_sociales"), debit: employerCharges, credit: 0 });
+    if (deduction + employerCharges > 0) lines.push({ account: compteOperation("charges_sociales_a_payer", "iri"), debit: 0, credit: prR2(deduction + employerCharges) });
+    if (advanceRepayment > 0) lines.push({ account: compteOperation("avances_personnel"), debit: 0, credit: advanceRepayment });
     lines.push({ account: payAccount, debit: 0, credit: Math.max(0, netTotal) });
 
     const payslipId = uid();
@@ -672,7 +674,7 @@ function PayrollModule({ accounts, setAccounts, entries, setEntries, employees, 
             </div>
           </div>
           <PendingRecommendationsBanner recommendations={pendingRecommendations} module="salaires" onDismiss={resolvePendingRecommendation} />
-          <AssistedPrincipleReminder planTier={planTier} text="Une avance sur salaire est une créance envers l'employé (compte 425), pas une charge de salaire — elle sera déduite de son prochain bulletin de paie." />
+          <AssistedPrincipleReminder planTier={planTier} text={`Une avance sur salaire est une créance envers l'employé (compte ${codeAffiche("425")}), pas une charge de salaire — elle sera déduite de son prochain bulletin de paie.`} />
           <button onClick={giveAdvance} disabled={hasPendingRH} className="px-4 py-2 rounded text-sm text-white mb-6" style={{ background: "#152238", opacity: hasPendingRH ? 0.5 : 1 }}>+ Enregistrer l'avance</button>
 
           <div className="flex flex-wrap items-end gap-3 mb-4">

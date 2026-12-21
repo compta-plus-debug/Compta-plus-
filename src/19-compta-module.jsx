@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Compta module
-// @depends AccrualsPanel, AffectationResultatPanel, AssistantPanel, AssistedPrincipleReminder
+// @depends codeAffiche, AccrualsPanel, AffectationResultatPanel, AssistantPanel, AssistedPrincipleReminder
+//   cleTaxeCollectee
 //   BankReconciliationPanel, CheckCircle2, Circle, ClotureAnnuellePanel, DeferralsPanel
 //   DevisesPanel, ExercicesPanel, GENESIS_HASH, GroupedTabNav, ImmobilisationsPanel, LettragePanel
 //   LoansPanel, Lock, PendingRecommendationsBanner, Plus, RecordedStamp, RevisionPanel
@@ -9,6 +10,8 @@
 //   detectDuplicateAnomaly, detectRareAccountAnomaly, detectReversedAnomaly, fmt, isFutureDate
 //   isLocked, rangModule, sha256Hex, simpleEntry, suggestAccountFromHistory, todayStr, uid
 //   useAssistedAnomalyGate, useBackNav, useEffect, useState, verifyChain, verifyChainFull
+//   compteOperation
+//   compteOperation, estCompteCapitalAssocie, radicalCapitalAssocie
 // @exports ComptaModule
 // ═══ FIN DE L'EN-TÊTE ═══
 const ADJUST_TABS = ["journal", "plan", "immobilisations", "regularisations", "avances", "risques"];
@@ -50,9 +53,9 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
   // --- Associés (sous-comptes de capital 101.N) ---
   const lastAssociateSubmitRef = React.useRef(0);
   const associateAccounts = accounts
-    .filter((a) => /^101\.\d+$/.test(a.code))
+    .filter((a) => estCompteCapitalAssocie(a.code))
     .map((a) => ({ ...a, solde: -(balances[a.code] || 0) }));
-  const emptyAssociateForm = { mode: "existing", associateCode: "", newName: "", date: todayStr(), amount: "", payAccount: "530" };
+  const emptyAssociateForm = { mode: "existing", associateCode: "", newName: "", date: todayStr(), amount: "", payAccount: compteOperation("caisse") };
   const [associateForm, setAssociateForm] = useState(emptyAssociateForm);
 
   const recordCapitalContribution = () => {
@@ -71,10 +74,10 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       if (!associateForm.newName.trim()) { showToast("Le nom de l'associé est requis."); return; }
       associateName = associateForm.newName.trim();
       const usedNums = accounts
-        .map((a) => { const m = a.code.match(/^101\.(\d+)$/); return m ? Number(m[1]) : 0; })
+        .map((a) => { const m = a.code.match(/\.(\d+)$/); return m && estCompteCapitalAssocie(a.code) ? Number(m[1]) : 0; })
         .filter(Boolean);
       const nextNum = (usedNums.length ? Math.max(...usedNums) : 0) + 1;
-      subCode = `101.${nextNum}`;
+      subCode = `${radicalCapitalAssocie()}.${nextNum}`;
       accountsToAdd = { code: subCode, name: `Capital — ${associateName}`, type: "Capitaux propres" };
     } else {
       if (!subCode) { showToast("Sélectionnez un associé."); return; }
@@ -170,7 +173,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const entry = {
       id: uid(), invoiceId: inv.id, date: inv.date, createdAt: new Date().toISOString(),
       label: `Solde d'ouverture — Créance client (${inv.client})`,
-      lines: [{ account: "411", debit: inv.total, credit: 0 }, { account: "108", debit: 0, credit: inv.total }],
+      lines: [{ account: compteOperation("clients", "haiti"), debit: inv.total, credit: 0 }, { account: "108", debit: 0, credit: inv.total }],
     };
     setEntries((prev) => [...prev, entry]);
     showToast(`Écriture recréée pour la facture ${inv.number}.`);
@@ -205,7 +208,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const tax = Number(inv.totalTax) || 0;
     const credits = Object.values(byAccount).reduce((x, y) => x + y, 0) + (tax > 0 ? tax : 0);
     if (Math.abs(credits - total) > 0.05) return { problem: "les montants de la facture ne s'équilibrent pas" };
-    const payAccount = inv.paymentMode === "caisse" ? "530" : inv.paymentMode === "banque" ? "512" : "411";
+    const payAccount = inv.paymentMode === "caisse" ? compteOperation("caisse") : inv.paymentMode === "banque" ? compteOperation("banque") : compteOperation("clients", "haiti");
     const nowIso = new Date().toISOString();
     const entry = {
       id: uid(), invoiceId: inv.id, date: inv.date, createdAt: nowIso, regenerated: true,
@@ -213,7 +216,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       lines: [
         { account: payAccount, debit: total, credit: 0 },
         ...Object.entries(byAccount).map(([acc, amount]) => ({ account: acc, debit: 0, credit: Math.round(amount * 100) / 100 })),
-        ...(tax > 0 ? [{ account: settings.taxAccount || "405", debit: 0, credit: tax }] : []),
+        ...(tax > 0 ? [{ account: cleTaxeCollectee(), debit: 0, credit: tax }] : []),
       ],
     };
     // Corrige l'arrondi éventuel sur la 1re ligne de produit pour garantir l'équilibre exact.
@@ -223,7 +226,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const out = [entry];
     if (settings.stockValuationMethod === "actif") {
       const cogsTotal = lines.reduce((sum, l) => { const p = prodById.get(String(l.productId)); return p && p.type === "marchandise" ? sum + (Number(l.qty) || 0) * (Number(p.costPrice) || 0) : sum; }, 0);
-      if (cogsTotal > 0) out.push({ id: uid(), invoiceId: inv.id, date: inv.date, createdAt: nowIso, regenerated: true, label: `Sortie de stock — Vente ${inv.number}`, kind: "cogs", lines: [{ account: "6037", debit: cogsTotal, credit: 0 }, { account: "370", debit: 0, credit: cogsTotal }] });
+      if (cogsTotal > 0) out.push({ id: uid(), invoiceId: inv.id, date: inv.date, createdAt: nowIso, regenerated: true, label: `Sortie de stock — Vente ${inv.number}`, kind: "cogs", lines: [{ account: compteOperation("cout_marchandises_vendues"), debit: cogsTotal, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: cogsTotal }] });
     }
     return { entries: out };
   };
@@ -254,7 +257,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const clientName = (m && m[2]) || "Client comptant";
     const debitLine = entry.lines.find((l) => l.debit > 0);
     const total = debitLine ? debitLine.debit : entry.lines.reduce((s, l) => s + l.debit, 0);
-    const paymentMode = debitLine?.account === "512" ? "banque" : debitLine?.account === "411" ? "credit" : "caisse";
+    const paymentMode = debitLine?.account === compteOperation("banque") ? "banque" : debitLine?.account === compteOperation("clients", "haiti") ? "credit" : "caisse";
     if (!window.confirm(`Recréer la facture ${number} (${clientName}, ${fmt(total)}) à partir de cette écriture ? Le détail des articles vendus ne peut pas être récupéré depuis le journal — seul le montant total sera reconstitué. Vous pourrez ajouter une note à la main si besoin.`)) return;
     setInvoices((prev) => [...prev, {
       id: entry.invoiceId, number, date: entry.date, client: clientName,
@@ -280,7 +283,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       const clientName = (m && m[2]) || "Client comptant";
       const debitLine = entry.lines.find((l) => l.debit > 0);
       const total = debitLine ? debitLine.debit : entry.lines.reduce((s, l) => s + l.debit, 0);
-      const paymentMode = debitLine?.account === "512" ? "banque" : debitLine?.account === "411" ? "credit" : "caisse";
+      const paymentMode = debitLine?.account === compteOperation("banque") ? "banque" : debitLine?.account === compteOperation("clients", "haiti") ? "credit" : "caisse";
       return {
         id: entry.invoiceId, number, date: entry.date, client: clientName,
         lines: [], globalDiscountPct: 0, globalDiscountAmtInput: 0, globalDiscountAmount: 0, fees: [],
@@ -933,7 +936,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       {tab === "associes" && (
         <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }}>
           <p className="text-sm mb-4" style={{ color: "#7A7460" }}>
-            Chaque associé a son propre sous-compte de capital (101.1, 101.2…), pour suivre séparément qui a apporté combien. Un nouvel apport pour un associé déjà enregistré vient s'ajouter à son sous-compte existant.
+            Chaque associé a son propre sous-compte de capital ({radicalCapitalAssocie()}.1, {radicalCapitalAssocie()}.2…), pour suivre séparément qui a apporté combien. Un nouvel apport pour un associé déjà enregistré vient s'ajouter à son sous-compte existant.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
@@ -971,12 +974,12 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
               <label className="text-xs" style={{ color: "#8A8370" }}>Reçu sur</label>
               <select value={associateForm.payAccount} onChange={(e) => setAssociateForm({ ...associateForm, payAccount: e.target.value })}
                 className="block w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
-                <option value="530">Caisse</option>
-                <option value="512">Banque</option>
+                <option value={compteOperation("caisse")}>Caisse</option>
+                <option value={compteOperation("banque")}>Banque</option>
               </select>
             </div>
           </div>
-          <AssistedPrincipleReminder planTier={planTier} text="Un apport de capital augmente le compte de l'associé (101.N) et la trésorerie (caisse ou banque) du même montant — c'est un apport, pas une vente ni une charge." />
+          <AssistedPrincipleReminder planTier={planTier} text={`Un apport de capital augmente le compte de l'associé (${codeAffiche("101")}.N) et la trésorerie (caisse ou banque) du même montant — c'est un apport, pas une vente ni une charge.`} />
           <button onClick={recordCapitalContribution} className="px-4 py-2 rounded text-sm text-white mb-6" style={{ background: "#152238" }}>
             + Enregistrer l'apport
           </button>
@@ -1013,7 +1016,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       )}
 
       {tab === "immobilisations" && (
-        <ImmobilisationsPanel accounts={accounts} assets={assets} setAssets={setAssets} entries={entries} setEntries={setEntries} role={role} showToast={showToast} logAudit={logAudit} planTier={planTier} recordPendingRecommendation={recordPendingRecommendation} currentUserEmail={currentUserEmail} />
+        <ImmobilisationsPanel accounts={accounts} setAccounts={setAccounts} settings={settings} assets={assets} setAssets={setAssets} entries={entries} setEntries={setEntries} role={role} showToast={showToast} logAudit={logAudit} planTier={planTier} recordPendingRecommendation={recordPendingRecommendation} currentUserEmail={currentUserEmail} />
       )}
 
       {tab === "regularisations" && (

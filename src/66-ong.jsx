@@ -1,8 +1,9 @@
 // ═══ MODULE ═══
 // @module Ong
-// @depends CURRENCIES, CURRENT_CURRENCY, EC_CSS, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput
+// @depends compteNature, MSG_NATURE_SANS_COMPTE, CURRENCIES, CURRENT_CURRENCY, EC_CSS, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput
 //   ecPastille, ecTelecharger, isFutureDate, isLocked, statMois, statSomme, todayStr, uid
 //   useBrouillon, useState
+//   compteOperation
 // @exports OngModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc ONG, associations, églises, fondations : fonds affectés (un fonds = un projet ou un bailleur), donateurs et bailleurs, dons et reçus numérotés,
@@ -12,11 +13,11 @@
 // Comptabilité (tout en gourdes) :
 //  • don, subvention, dîme, offrande, collecte : Débit caisse ou banque / Crédit 7581 (dons), 7582 (subventions et bailleurs), 7584 (dîmes et offrandes), 7585 (collectes), 7589 (autres) ;
 //  • cotisation d'un membre : Débit caisse ou banque / Crédit 7583 ;
-//  • dépense : Débit 6041, 6581, 6331, 6183, 6322, 6231, 6133, 6056, 6613 ou 6283 selon la nature / Crédit caisse, banque ou 401 (à payer) ;
+//  • dépense : Débit 6041, 6581, 6287, 6251, 6226, 6231, 6133, 60614, 6213 ou 6283 selon la nature / Crédit caisse, banque ou 401 (à payer) ;
 //  • règlement d'une dette : Débit 401 / Crédit caisse ou banque ;
 //  • toute annulation passe une écriture inverse.
 // Les fonds (projets), les virements entre fonds et les budgets sont un suivi de gestion : ils ne passent aucune écriture. Le personnel salarié imputé à un fonds se paie par le module
-// Salaires (aucune écriture ici). Les comptes 7581 à 7589 et 6041 à 6613 sont à confirmer avec l'expert-comptable (plan comptable des organisations à but non lucratif).
+// Salaires (aucune écriture ici). Les comptes 7581 à 7589 et 6041 à 6213 sont à confirmer avec l'expert-comptable (plan comptable des organisations à but non lucratif).
 // Un reçu de don n'a valeur de reçu fiscal que si l'organisation y est autorisée par la DGI : le reçu l'indique.
 
 const OG_TYPES = [["ong", "ONG (projets financés par des bailleurs)"], ["association", "Association ou club"], ["eglise", "Église ou communauté religieuse"], ["fondation", "Fondation ou école communautaire"]];
@@ -36,7 +37,7 @@ const OG_LIB_DEP = {
 };
 const OG_RECETTES = [["don", "Don", "7581"], ["subvention", "Subvention ou financement", "7582"], ["cotisation", "Cotisation de membre", "7583"], ["dime", "Dîme", "7584"], ["offrande", "Offrande", "7584"], ["collecte", "Collecte, vente ou activité de levée de fonds", "7585"], ["autre", "Autre recette", "7589"]];
 const OG_RECETTES_PAR_TYPE = { ong: ["subvention", "don", "collecte", "autre"], association: ["don", "collecte", "subvention", "autre"], eglise: ["dime", "offrande", "don", "collecte", "autre"], fondation: ["don", "subvention", "collecte", "autre"] };
-const OG_DEPENSES = [["activites", "Fournitures et matériel des activités", "6041"], ["aides", "Aides et secours aux bénéficiaires", "6581"], ["formation", "Formation, ateliers et réunions", "6331"], ["transport", "Transport et déplacements", "6183"], ["honoraires", "Honoraires et consultants", "6322"], ["communication", "Communication et publicité", "6231"], ["loyer", "Loyer des locaux", "6133"], ["energie", "Eau, électricité et énergie", "6056"], ["temporaires", "Personnel temporaire et vacataires", "6613"], ["salarie", "Personnel salarié imputé (déjà payé par Salaires, sans écriture)", ""], ["autre", "Autres frais de fonctionnement", "6283"]];
+const OG_DEPENSES = [["activites", "Fournitures et matériel des activités", "6041"], ["aides", "Aides et secours aux bénéficiaires", "6581"], ["formation", "Formation, ateliers et réunions", "6287"], ["transport", "Transport et déplacements", "6251"], ["honoraires", "Honoraires et consultants", "6226"], ["communication", "Communication et publicité", "6231"], ["loyer", "Loyer des locaux", "6133"], ["energie", "Eau, électricité et énergie", "60614"], ["temporaires", "Personnel temporaire et vacataires", "6213"], ["salarie", "Personnel salarié imputé (déjà payé par Salaires, sans écriture)", ""], ["autre", "Autres frais de fonctionnement", "6283"]];
 const OG_MOTIFS_BASE = [["accord", "Dépassement accepté par {B} ou le comité"], ["avance", "Avance du fonds général (à rembourser au fonds)"], ["report", "Report de crédit d'une autre période"], ["erreur", "Erreur de budget à corriger"], ["autre", "Autre raison (à préciser)"]];
 const OG_PERIODES = [["annuelle", "Annuelle"], ["trimestrielle", "Trimestrielle"], ["mensuelle", "Mensuelle"]];
 const OG_CONTACTS = [["particulier", "Particulier"], ["entreprise", "Entreprise"], ["bailleur", "Bailleur (institution, agence)"], ["partenaire", "Église, association ou ONG partenaire"]];
@@ -53,13 +54,13 @@ const OG_COMPTES = {
   "7589": { name: "Autres produits des activités", type: "Produit" },
   "6041": { name: "Fournitures et matériel des activités", type: "Charge" },
   "6581": { name: "Aides et secours aux bénéficiaires", type: "Charge" },
-  "6331": { name: "Formation, ateliers et réunions", type: "Charge" },
-  "6183": { name: "Transport et déplacements de mission", type: "Charge" },
-  "6322": { name: "Honoraires et consultants", type: "Charge" },
+  "6287": { name: "Formation, ateliers et réunions", type: "Charge" },
+  "6251": { name: "Transport et déplacements de mission", type: "Charge" },
+  "6226": { name: "Honoraires et consultants", type: "Charge" },
   "6231": { name: "Communication et publicité", type: "Charge" },
   "6133": { name: "Loyer des locaux", type: "Charge" },
-  "6056": { name: "Eau, électricité et énergie des locaux", type: "Charge" },
-  "6613": { name: "Personnel temporaire et vacataires", type: "Charge" },
+  "60614": { name: "Eau, électricité et énergie des locaux", type: "Charge" },
+  "6213": { name: "Personnel temporaire et vacataires", type: "Charge" },
   "6283": { name: "Autres frais de fonctionnement", type: "Charge" },
 };
 const ogR2 = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return Number.isFinite(v) && Math.abs(v) <= 1e11 ? v : 0; }; // montant démesuré ou illisible = 0 (refusé par les formulaires)
@@ -198,7 +199,7 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
   const donsOk = dons.filter((d) => d.status !== "annulé");
   const depsOk = deps.filter((d) => d.status !== "annulé");
   const viresOk = vires.filter((v) => v.status !== "annulé");
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setOng((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   // Copie toujours à jour des données : deux clics rapides ne passent plus le contrôle des doublons avant la mise à jour de l'écran.
   const ongRef = React.useRef(ong || []);
@@ -345,10 +346,10 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
     if (!(amount > 0)) { showToast("Indiquez le montant de la cotisation (en gourdes)."); return; }
     if (!verifDate(fcot.date, "enregistrer cette cotisation")) return;
     const cpt = compteMode(fcot.mode === "banque" ? "banque" : "caisse");
-    ogAjouterComptes(accounts, setAccounts, [cpt, "7583"]);
+    ogAjouterComptes(accounts, setAccounts, [cpt, compteOperation("cotisations")]);
     const id = ogId(), number = numero("RC", lignesAJour("don"), fcot.date);
     const lib = ((periodesMembre(m).find((p) => p.key === key)) || { label: key }).label;
-    const e = ecrire(fcot.date, "Cotisation " + m.name + " — " + lib, [{ account: cpt, debit: amount, credit: 0 }, { account: "7583", debit: 0, credit: amount }], id);
+    const e = ecrire(fcot.date, "Cotisation " + m.name + " — " + lib, [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("cotisations"), debit: 0, credit: amount }], id);
     ajouter({ type: "don", id, number, date: fcot.date, kind: "cotisation", memberId: m.id, periode: key, fondId: "", amount, mode: fcot.mode === "banque" ? "banque" : "caisse", label: "Cotisation — " + lib, entryId: e.id, status: "valide", by: currentUserEmail || "" });
     setFcot({ ...fcot, key: "", amount: "" });
     showToast("Cotisation de " + ogM(amount) + " enregistrée (reçu " + number + ")."); logAudit("ONG et associations", "Cotisation", m.name + " — " + ogM(amount));
@@ -527,9 +528,11 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
     const rec = OG_RECETTES.find((r) => r[0] === kindCourant);
     const [dtype, did] = String(fdo.donor || "").split(":");
     const cpt = compteMode(fdo.mode === "banque" ? "banque" : "caisse");
-    ogAjouterComptes(accounts, setAccounts, [cpt, rec[2]]);
+    const produit = compteNature(rec[2]);
+    if (!produit) { showToast(MSG_NATURE_SANS_COMPTE); return; }
+    ogAjouterComptes(accounts, setAccounts, [cpt, produit]);
     const id = ogId(), number = numero("RC", lignesAJour("don"), fdo.date);
-    const e = ecrire(fdo.date, rec[1] + " — " + (dtype === "m" ? nomMembre(did) : dtype === "c" ? nomContact(did) : (fdo.donorName.trim() || "donateur anonyme")) + " (reçu " + number + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: rec[2], debit: 0, credit: amount }], id);
+    const e = ecrire(fdo.date, rec[1] + " — " + (dtype === "m" ? nomMembre(did) : dtype === "c" ? nomContact(did) : (fdo.donorName.trim() || "donateur anonyme")) + " (reçu " + number + ")", [{ account: cpt, debit: amount, credit: 0 }, { account: produit, debit: 0, credit: amount }], id);
     ajouter({ type: "don", id, number, date: fdo.date, kind: kindCourant, donorId: dtype === "c" ? did : "", memberId: dtype === "m" ? did : "", donorName: dtype ? "" : fdo.donorName.trim(), fondId: fdo.fondId, amount, mode: fdo.mode === "banque" ? "banque" : "caisse", label: fdo.label.trim(), entryId: e.id, status: "valide", by: currentUserEmail || "" });
     setFdo({ ...fdo, donor: "", donorName: "", amount: "", label: "" });
     showToast("Reçu " + number + " : " + ogM(amount) + "."); logAudit("ONG et associations", rec[1], number + " — " + ogM(amount));
@@ -594,6 +597,8 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
     if (!(amount > 0)) { showToast("Indiquez le montant (en gourdes)."); return; }
     const def = OG_DEPENSES.find((x) => x[0] === fd.kind) || OG_DEPENSES[0];
     const sansEcr = !def[2];
+    const compte = sansEcr ? "" : compteNature(def[2]);
+    if (!sansEcr && !compte) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     if (!sansEcr && fd.mode === "apayer" && !fd.supplier.trim()) { showToast("Pour une dépense à payer plus tard, indiquez le fournisseur."); return; }
     if (!verifDate(fd.date, "enregistrer cette dépense")) return;
     const fond = fonds.find((f) => f.id === fd.fondId);
@@ -611,7 +616,7 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
     const label = fd.label.trim() || def[1];
     const id = ogId();
     let e = null;
-    if (!sansEcr) { ogAjouterComptes(accounts, setAccounts, [def[2], cpt]); e = ecrire(fd.date, "ONG — " + label + (fond ? " (" + fond.name + ")" : ""), [{ account: def[2], debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], id); }
+    if (!sansEcr) { ogAjouterComptes(accounts, setAccounts, [compte, cpt]); e = ecrire(fd.date, "ONG — " + label + (fond ? " (" + fond.name + ")" : ""), [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], id); }
     ajouter({ type: "dep", id, date: fd.date, kind: fd.kind, label, supplier: fd.supplier.trim(), amount, mode, entryId: e ? e.id : "", fondId: fd.fondId, depassement, status: "valide", settlements: [], by: currentUserEmail || "" });
     setFd({ ...fd, label: "", amount: "", supplier: "" }); setAlerteDep(null); setMotifDep({ motif: "", txt: "" });
     showToast("Dépense enregistrée : " + ogM(amount) + "." + (depassement ? " Dépassement justifié et tracé." : "")); logAudit("ONG et associations", depassement ? "Dépense avec dépassement" : "Dépense", label + " — " + ogM(amount) + (depassement ? " — " + (OG_MOTIFS.find((m) => m[0] === depassement.motif) || [0, ""])[1] : ""));
@@ -632,8 +637,8 @@ function OngModule({ suppliers, ong, setOng, entries, setEntries, accounts, setA
     if (!(amount > 0) || amount > reste + 0.004) { showToast("Le montant doit être compris entre 0 et le reste à payer (" + ogM(reste) + ")."); return; }
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    ogAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
+    ogAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (d.supplier || "fournisseur") + " — " + d.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], d.id);
     maj(d.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: ogId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + ogM(amount) + " enregistré."); logAudit("ONG et associations", "Dette réglée", (d.supplier || "") + " — " + ogM(amount));
   };

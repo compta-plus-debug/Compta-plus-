@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Cheques
 // @depends Card, Plus, balanceDue, fmt, isLocked, normalizeClientName, simpleEntry, todayStr, uid
-//   useState
+//   useState, compteOperation
 // @exports ChequeDialog, ChequesPanel, makeChequeRecord
 // ═══ FIN DE L'EN-TÊTE ═══
 // ── Chèques ───────────────────────────────────────────────────────────────
@@ -63,7 +63,7 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
   const toDeposit = list.filter((c) => c.kind === "recu" && c.status === "a_deposer");
   const deposited = list.filter((c) => c.kind === "recu" && c.status === "depose");
   const inCirculation = list.filter((c) => c.kind === "emis" && c.status === "en_circulation");
-  const soldeBanque = balances["512"] || 0;
+  const soldeBanque = balances[compteOperation("banque")] || 0;
   const expectedStatement = soldeBanque + sum(inCirculation) - sum(deposited);
 
   const shown = list.filter((c) => {
@@ -89,7 +89,7 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
   const deposit = (c) => {
     if (!guard()) return;
     const today = checkOpen(); if (!today) return;
-    const entry = simpleEntry(today, `Dépôt ${label(c)}`, "512", "5112", c.amount);
+    const entry = simpleEntry(today, `Dépôt ${label(c)}`, compteOperation("banque"), compteOperation("cheques_a_encaisser"), c.amount);
     entry.reconciled = false;
     setEntries((prev) => [...prev, entry]);
     patch(c.id, { status: "depose", depositEntryId: entry.id, depositDate: today });
@@ -113,8 +113,8 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
     const blocked = (c.links || []).find((l) => { const inv = invoices.find((i) => i.id === l.invoiceId); return !inv || inv.status === "annulée" || inv.status === "perte" || inv.status === "don"; });
     if (blocked) { showToast("Une facture liée à ce chèque a été annulée ou passée en perte : rejet impossible automatiquement. Contrepassez l'opération manuellement."); return; }
     if (!window.confirm(`Déclarer le ${label(c)} comme REJETÉ ? La créance du client (${fmt(c.amount)}) sera rétablie et les factures concernées redeviendront impayées.`)) return;
-    const fromAccount = c.status === "depose" ? "512" : "5112";
-    const entry = simpleEntry(today, `Chèque rejeté — ${label(c)}`, "411", fromAccount, c.amount);
+    const fromAccount = c.status === "depose" ? compteOperation("banque") : compteOperation("cheques_a_encaisser");
+    const entry = simpleEntry(today, `Chèque rejeté — ${label(c)}`, compteOperation("clients", "haiti"), fromAccount, c.amount);
     entry.reconciled = false;
     setEntries((prev) => [...prev, entry]);
     setInvoices((prev) => prev.map((inv) => {
@@ -139,7 +139,7 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
     if (!window.confirm(purchaseCancelled
       ? `Annuler le ${label(c)} ? L'achat lié est déjà annulé : seule la sortie de banque (${fmt(c.amount)}) sera contrepassée (le montant revient en banque), l'achat reste annulé.`
       : `Annuler le ${label(c)} ? Le montant (${fmt(c.amount)}) revient en banque et la dette fournisseur est rétablie (l'achat repasse « à payer »).`)) return;
-    const entry = simpleEntry(today, `Annulation ${label(c)}`, "512", "401", c.amount);
+    const entry = simpleEntry(today, `Annulation ${label(c)}`, compteOperation("banque"), compteOperation("fournisseurs", "local"), c.amount);
     entry.reconciled = false;
     setEntries((prev) => [...prev, entry]);
     if (!purchaseCancelled) setPurchases((prev) => prev.map((p) => (p.id === c.purchaseId ? { ...p, status: "à payer" } : p)));
@@ -177,9 +177,9 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
         const amt = Math.min(remaining, due);
         remaining -= amt;
         const payId = uid();
-        const ent = simpleEntry(today, `${amt < due ? "Encaissement partiel" : "Encaissement"} ${target.number || "(sans numéro)"} — ${target.client} (chèque n° ${number})`, "5112", "411", amt);
+        const ent = simpleEntry(today, `${amt < due ? "Encaissement partiel" : "Encaissement"} ${target.number || "(sans numéro)"} — ${target.client} (chèque n° ${number})`, compteOperation("cheques_a_encaisser"), compteOperation("clients", "haiti"), amt);
         newEntries.push(ent);
-        updates.push({ id: target.id, payId, entryId: ent.id, amt, payment: { id: payId, date: today, createdAt: new Date().toISOString(), amount: amt, account: "5112", cheque: number }, status: amt >= due ? "payée" : "partielle" });
+        updates.push({ id: target.id, payId, entryId: ent.id, amt, payment: { id: payId, date: today, createdAt: new Date().toISOString(), amount: amt, account: compteOperation("cheques_a_encaisser"), cheque: number }, status: amt >= due ? "payée" : "partielle" });
       }
       const applied = updates.reduce((t, u) => t + u.amt, 0);
       setEntries((prev) => [...prev, ...newEntries]);
@@ -190,7 +190,7 @@ function ChequesPanel({ cheques, setCheques, entries, setEntries, invoices, setI
     } else {
       const pur = payablePurchases.find((p) => String(p.id) === String(nf.purchaseId));
       if (!pur) { showToast("Choisissez l'achat à payer."); return; }
-      const ent = simpleEntry(today, `Paiement — ${pur.label} (${pur.supplier}) — chèque n° ${number}`, "401", "512", pur.amount);
+      const ent = simpleEntry(today, `Paiement — ${pur.label} (${pur.supplier}) — chèque n° ${number}`, compteOperation("fournisseurs", "local"), compteOperation("banque"), pur.amount);
       ent.reconciled = false;
       setEntries((prev) => [...prev, ent]);
       setPurchases((prev) => prev.map((x) => (x.id === pur.id ? { ...x, status: "payé" } : x)));

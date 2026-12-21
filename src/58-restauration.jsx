@@ -1,7 +1,9 @@
 // ═══ MODULE ═══
 // @module Restauration
-// @depends EC_CSS, Menu, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+// @depends codeAffiche, EC_CSS, Menu, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+//   cleTaxeCollectee
 //   ecTelecharger, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useState
+//   compteOperation
 // @exports RestoModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Restauration : salle (tables) et commandes avec envoi en cuisine, menu illustré (carte), fiches recettes (coût du plat), factures imprimables
@@ -19,7 +21,7 @@ const RS_COMPTES = {
   "512": { name: "Banque", type: "Actif" },
   "7075": { name: "Ventes de repas et boissons", type: "Produit" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   "4677": { name: "Service et pourboires à reverser au personnel", type: "Passif" },
   "6037": { name: "Coût des marchandises vendues", type: "Charge" },
   "370": { name: "Stock de marchandises", type: "Actif" },
@@ -103,7 +105,7 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
   const nomProduit = (id) => (marchandises.find((p) => String(p.id) === String(id)) || {}).name || "(produit supprimé)";
   const coutPlat = (d) => rsR2((d.recipe || []).reduce((s, r) => s + (Number(r.qty) || 0) * (Number((marchandises.find((p) => String(p.id) === String(r.productId)) || {}).costPrice) || 0), 0));
   const maj = (id, fn) => setResto((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
-  const compteMode = (m) => (m === "banque" ? "512" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : compteOperation("caisse"));
   const ecrire = (date, label, lines, dossierId) => {
     const e = { id: uid(), date, createdAt: new Date().toISOString(), label, lines: lines.filter((l) => l.debit > 0 || l.credit > 0), kind: "resto", dossierId };
     setEntries((prev) => [...prev, e]);
@@ -290,9 +292,9 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
       const somme = rsR2(pays.reduce((s, p) => s + p.amount, 0));
       if (Math.abs(somme - du) > 0.005) { showToast("Les paiements totalisent " + rsM(somme) + " mais l'addition (pourboire compris) est de " + rsM(du) + "."); return; }
     }
-    const credits = [{ account: "7075", debit: 0, credit: t.sous }];
-    if (t.tca > 0) credits.push({ account: "405", debit: 0, credit: t.tca });
-    if (t.service + pourboire > 0) credits.push({ account: "4677", debit: 0, credit: rsR2(t.service + pourboire) });
+    const credits = [{ account: compteOperation("ventes_repas"), debit: 0, credit: t.sous }];
+    if (t.tca > 0) credits.push({ account: cleTaxeCollectee(), debit: 0, credit: t.tca });
+    if (t.service + pourboire > 0) credits.push({ account: compteOperation("service_pourboires"), debit: 0, credit: rsR2(t.service + pourboire) });
     const debits = {};
     pays.forEach((p) => { const c = compteMode(p.mode); debits[c] = rsR2((debits[c] || 0) + p.amount); });
     rsAjouterComptes(accounts, setAccounts, [...Object.keys(debits), ...credits.map((c) => c.account)]);
@@ -315,8 +317,8 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
       setProducts((prev) => prev.map((p) => { const s = sorties.find((x) => String(x.productId) === String(p.id)); return s ? { ...p, stock: rsR2((Number(p.stock) || 0) - s.qty) } : p; }));
       setMovements((prev) => [...prev, ...sorties.map((s) => ({ id: uid(), date: today, createdAt: new Date().toISOString(), productId: s.productId, productName: s.name, type: "sortie", qty: s.qty, reason: "Addition " + o.number }))]);
       if (stockActif && cogs > 0) {
-        rsAjouterComptes(accounts, setAccounts, ["6037", "370"]);
-        cogsEntry = ecrire(today, "Addition " + o.number + " — coût des ingrédients", [{ account: "6037", debit: cogs, credit: 0 }, { account: "370", debit: 0, credit: cogs }], o.id);
+        rsAjouterComptes(accounts, setAccounts, [compteOperation("cout_marchandises_vendues"), compteOperation("stock_marchandises", "A")]);
+        cogsEntry = ecrire(today, "Addition " + o.number + " — coût des ingrédients", [{ account: compteOperation("cout_marchandises_vendues"), debit: cogs, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: cogs }], o.id);
       }
     }
     maj(o.id, (r) => ({ ...r, status: "payee", paidDate: today, paidAt: new Date().toISOString(), mode: pays[0].mode, payments: pays, brut: t.brut, discount: t.remise > 0 ? { amount: t.remise, reason: (r.discount || {}).reason || "" } : null, subtotal: t.sous, service: t.service, tca: t.tca, tip: pourboire, total: t.total, entryId: e.id, cogsEntryId: cogsEntry ? cogsEntry.id : "", cogs, stockOut: sorties.map((s) => ({ productId: s.productId, name: s.name, qty: s.qty })), paidBy: currentUserEmail || "", serviceRateUsed: serviceRate, tcaRateUsed: tcaRate }));
@@ -385,9 +387,9 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
     if (!verifDate(today, "répartir le service")) return;
     const lines = partsCalc();
     const compte = compteMode(fv.mode);
-    rsAjouterComptes(accounts, setAccounts, [compte, "4677"]);
+    rsAjouterComptes(accounts, setAccounts, [compte, compteOperation("service_pourboires")]);
     const id = rsId();
-    const e = ecrire(today, "Répartition du service et des pourboires au personnel (" + per.from + " au " + per.to + ")", [{ account: "4677", debit: pool, credit: 0 }, { account: compte, debit: 0, credit: pool }], id);
+    const e = ecrire(today, "Répartition du service et des pourboires au personnel (" + per.from + " au " + per.to + ")", [{ account: compteOperation("service_pourboires"), debit: pool, credit: 0 }, { account: compte, debit: 0, credit: pool }], id);
     setResto((prev) => [...(prev || []), { type: "payout", id, date: today, from: per.from, to: per.to, mode: fv.mode, lines, amount: pool, service: serviceTotal, tips: tipsTotal, orderIds: aRepartir.map((o) => o.id), entryId: e.id, status: "valide", by: currentUserEmail || "" }]);
     setPresence({});
     showToast(rsM(pool) + " réparti entre " + lines.length + " employé(s). Vous pouvez imprimer les reçus.");
@@ -496,7 +498,7 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
             <label className="flex items-center gap-2 text-sm pb-2"><input type="checkbox" checked={!!reglages.tcaOn} onChange={(e) => setFr({ ...reglages, tcaOn: e.target.checked })} data-testid="resto-tca" />Ajouter la TCA ({Number(settings.taxRate) || 0} %) aux additions</label>
             <div><button onClick={saveCfg} className="px-3 py-2 rounded text-sm" style={ecBtnGold} data-testid="resto-reglages-enregistrer">Enregistrer</button></div>
           </div>
-          <div className="text-xs mt-2" style={{ color: "#7A7460" }}>Le nom, l'adresse, le logo et le NIF imprimés sur les factures viennent de Administration → Paramètres de l'entreprise. Le service et les pourboires ne sont pas un revenu du restaurant : ils sont gardés en compte 4677 puis reversés au personnel. Taux et TCA à confirmer avec votre expert-comptable.</div>
+          <div className="text-xs mt-2" style={{ color: "#7A7460" }}>Le nom, l'adresse, le logo et le NIF imprimés sur les factures viennent de Administration → Paramètres de l'entreprise. Le service et les pourboires ne sont pas un revenu du restaurant : ils sont gardés en compte {codeAffiche("4677")} puis reversés au personnel. Taux et TCA à confirmer avec votre expert-comptable.</div>
         </div>)}
       </div>
     );
@@ -699,7 +701,7 @@ function RestoModule({ resto, setResto, entries, setEntries, accounts, setAccoun
         <div className="ec-card p-4 mb-4" data-testid="resto-service-explication"><div className="display text-base mb-2" style={{ color: "#152238" }}>Comment fonctionne le partage du service</div>
           <ol className="text-sm" style={{ color: "#5B563F", paddingLeft: 18, listStyle: "decimal" }}>
             <li>À chaque addition, le <b>service</b> ({serviceRate} %) est ajouté, et le client peut laisser un <b>pourboire</b>.</li>
-            <li>Cet argent <b>appartient au personnel</b>, pas au restaurant : il est gardé à part (compte 4677) jusqu'à la répartition.</li>
+            <li>Cet argent <b>appartient au personnel</b>, pas au restaurant : il est gardé à part (compte {codeAffiche("4677")}) jusqu'à la répartition.</li>
             <li>Chaque employé a des <b>points</b> selon son poste (onglet « Personnel »). Sa part = <b>ses points ÷ total des points × l'argent à répartir</b>.</li>
             <li>Vous choisissez la <b>période</b>, vous ajustez les points des absents (0 = n'a pas travaillé), vous cliquez sur « Répartir », puis vous imprimez les <b>reçus</b>.</li>
           </ol><div className="text-xs mt-2" style={{ color: "#7A7460" }} data-testid="resto-service-exemple">{ex}</div></div>

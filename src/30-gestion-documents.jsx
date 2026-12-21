@@ -2,7 +2,7 @@
 // @module Gestion documents
 // @depends BZ_ST_BUCKET, BZ_ST_MAX_COUNT, BZ_ST_TOTAL, TAX_SYSTEMS, bzAddDays, bzAging, bzAlerts
 //   bzBuildCreditInvoice, bzCalcLines, bzIsStored, bzNextNumber, bzOpenAttachment, bzPayables, bzR
-//   bzReceivables, bzReceivePO, bzStockShortage, fmt, isLocked, supabase, todayStr, uid, useState
+//   bzReceivables, bzReceivePO, bzStockShortage, compteOperation, fmt, isLocked, supabase, todayStr, uid, useState
 // @exports BzAttLink, BzCard, BzDocs, BzEcheances, BzEmpty, BzField, BzLinesEditor, BzStatus, bzBtn
 //   bzBtn2, bzInp, bzInpS, bzInventoryEntries, bzPendingRecover, pjPickMark, pjStep, pjTraceText
 // ═══ FIN DE L'EN-TÊTE ═══
@@ -57,12 +57,20 @@ async function bzPendingRecover(atts, companyId) {
 // Écritures de régularisation d'inventaire — mêmes comptes que « Perte sur stock » du module Stock :
 // manquant = 658 / (370 si stock en actif, sinon 607) ; excédent = l'inverse.
 function bzInventoryEntries({ diffs, settings, date, number, sessionId, mkId }) {
-  const stockAcc = settings && settings.stockValuationMethod === "actif" ? "370" : "607";
-  const loss = bzR(diffs.filter((x) => x.variance < 0).reduce((t, x) => t + -x.variance * x.cost, 0));
-  const gain = bzR(diffs.filter((x) => x.variance > 0).reduce((t, x) => t + x.variance * x.cost, 0));
+  const stockKey = settings && settings.stockValuationMethod === "actif" ? "stock_marchandises" : "achats_marchandises";
+  const accPour = (x) => compteOperation(stockKey, x.provenance === "importe" ? "B" : "A");
+  const parCompte = (liste, valeur) => {
+    const m = {};
+    liste.forEach((x) => { const k = accPour(x); m[k] = (m[k] || 0) + valeur(x); });
+    return Object.entries(m).map(([k, v]) => [k, bzR(v)]).filter(([, v]) => v > 0);
+  };
+  const pertes = diffs.filter((x) => x.variance < 0);
+  const excedents = diffs.filter((x) => x.variance > 0);
+  const loss = bzR(pertes.reduce((t, x) => t + -x.variance * x.cost, 0));
+  const gain = bzR(excedents.reduce((t, x) => t + x.variance * x.cost, 0));
   const out = [];
-  if (loss > 0) out.push({ id: mkId(), inventoryId: sessionId, date, createdAt: new Date().toISOString(), label: `Inventaire ${number} — manquants`, lines: [{ account: "658", debit: loss, credit: 0 }, { account: stockAcc, debit: 0, credit: loss }] });
-  if (gain > 0) out.push({ id: mkId(), inventoryId: sessionId, date, createdAt: new Date().toISOString(), label: `Inventaire ${number} — excédents`, lines: [{ account: stockAcc, debit: gain, credit: 0 }, { account: "658", debit: 0, credit: gain }] });
+  if (loss > 0) out.push({ id: mkId(), inventoryId: sessionId, date, createdAt: new Date().toISOString(), label: `Inventaire ${number} — manquants`, lines: [{ account: compteOperation("pertes_stocks"), debit: loss, credit: 0 }, ...parCompte(pertes, (x) => -x.variance * x.cost).map(([k, v]) => ({ account: k, debit: 0, credit: v }))] });
+  if (gain > 0) out.push({ id: mkId(), inventoryId: sessionId, date, createdAt: new Date().toISOString(), label: `Inventaire ${number} — excédents`, lines: [...parCompte(excedents, (x) => x.variance * x.cost).map(([k, v]) => ({ account: k, debit: v, credit: 0 })), { account: compteOperation("pertes_stocks"), debit: 0, credit: gain }] });
   return out;
 }
 
@@ -214,7 +222,7 @@ function BzDocs({ P }) {
     if (d.status === "converti") return;
     const today = todayStr();
     if (isLocked(today, settings)) { showToast(`Période clôturée jusqu'au ${settings.lockDate}.`); return; }
-    const calc = { lines: d.lines.map((l) => ({ ...l, account: (products.find((p) => p.id === l.productId) || {}).account || "706", type: (products.find((p) => p.id === l.productId) || {}).type || "service" })), totalHT: d.totalHT, totalTax: d.totalTax, total: d.total };
+    const calc = { lines: d.lines.map((l) => ({ ...l, account: (products.find((p) => p.id === l.productId) || {}).account || compteOperation("prestations_services"), type: (products.find((p) => p.id === l.productId) || {}).type || "service" })), totalHT: d.totalHT, totalTax: d.totalTax, total: d.total };
     const stockLines = calc.lines.filter((l) => l.type === "marchandise" && l.productId != null).map((l) => ({ productId: l.productId, qty: l.qty, name: l.name }));
     const short = bzStockShortage(stockLines, products);
     if (short.length) { showToast(`Stock insuffisant : ${short.map((s) => `${s.name} (${s.have} dispo, ${s.need} demandé)`).join(", ")}`); return; }

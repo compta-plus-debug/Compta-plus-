@@ -2,6 +2,7 @@
 // @module Compta exercices
 // @depends BilanClasseView, FX_USD_ACCOUNT, _membership, bilanClasse, bkBuildFile, fmt, fmtFx, fxDocs
 //   fxRateOn, fxcPosition, isLocked, rpSave, todayStr, uid, useMemo, useState
+//   compteOperation
 // @exports ExercicesPanel
 // ═══ FIN DE L'EN-TÊTE ═══
 // Exercices comptables (v240) — trois volets :
@@ -227,9 +228,9 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
   const items = useMemo(() => {
     const upto = (entries || []).filter((e) => e.date && e.date <= asOf);
     const out = [];
-    fxDocs(upto).filter((d) => d.remainingForeign > 0.004).forEach((d) => out.push({ kind: d.kind, label: (d.kind === "creance" ? "Créance " : "Dette ") + (d.party || "") + (d.ref ? " (" + d.ref + ")" : ""), currency: d.currency, foreign: d.remainingForeign, book: d.remainingBase, account: d.kind === "creance" ? "411" : "401" }));
+    fxDocs(upto).filter((d) => d.remainingForeign > 0.004).forEach((d) => out.push({ kind: d.kind, label: (d.kind === "creance" ? "Créance " : "Dette ") + (d.party || "") + (d.ref ? " (" + d.ref + ")" : ""), currency: d.currency, foreign: d.remainingForeign, book: d.remainingBase, account: d.kind === "creance" ? compteOperation("clients", "etranger") : compteOperation("fournisseurs", "etranger") }));
     const pos = fxcPosition(upto);
-    if (pos.usd > 0.004) out.push({ kind: "banque", label: "Compte en dollars (5121)", currency: "USD", foreign: pos.usd, book: pos.cost, account: FX_USD_ACCOUNT.code });
+    if (pos.usd > 0.004) out.push({ kind: "banque", label: "Compte en dollars (" + FX_USD_ACCOUNT.code + ")", currency: "USD", foreign: pos.usd, book: pos.cost, account: FX_USD_ACCOUNT.code });
     (loans || []).forEach((l) => { const x = exoLoanAt(l, asOf); if (x) out.push({ kind: "emprunt", label: "Emprunt — " + l.name, currency: l.currency, foreign: x.remaining, book: x.book, account: l.account }); });
     return out;
   }, [entries, loans, asOf]);

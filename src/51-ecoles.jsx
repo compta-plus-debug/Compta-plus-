@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Ecoles
-// @depends EC_CSS, EC_TRANCHES, EcolesRapports, EcolesRelances, EcolesRemises, StatsBloc, _membership
+// @depends codeAffiche, compteNature, EC_CSS, EC_TRANCHES, EcolesRapports, EcolesRelances, EcolesRemises, StatsBloc, _membership
+//   cleTaxeCollectee, compteOperation
 //   ecAppliquerRemisesAuxNouvelles, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecJoursEntre
 //   ecPastille, fmt, isFutureDate, isLocked, roleLabel, statMois, statSomme, supabase, todayStr
 //   uid, useBrouillon, useEffect, useState
@@ -61,7 +62,7 @@ function ecChargesPourEleve(fee, student, opts) {
     out.push({
       type: "charge", id: student.id + ":" + fee.id + (o.idTag ? ":" + o.idTag : "") + ":" + (i + 1), studentId: student.id, familyId: student.familyId, yearId: fee.yearId, feeId: fee.id,
       label: (n > 1 ? fee.label + " " + (i + 1) + "/" + n : fee.label) + (o.labelExtra ? " — " + o.labelExtra : "") + (fee.semesterLabel ? " — " + fee.semesterLabel : ""), amount, dueDate: n > 1 ? ecAddMonths(fee.firstDue, i) : fee.firstDue,
-      account: fee.account || "7061", tcaRate: Number(fee.tcaRate) || 0, recognized: false, advance: 0, paid: 0, status: "ok",
+      account: compteNature(fee.account) || compteOperation("scolarite"), tcaRate: Number(fee.tcaRate) || 0, recognized: false, advance: 0, paid: 0, status: "ok",
     });
   }
   return out;
@@ -81,10 +82,10 @@ function ecReconnaitre(charges, upTo) {
     avance = ecR2(avance + adv); creance = ecR2(creance + (a - adv));
   });
   const lines = [];
-  if (creance > 0) lines.push({ account: "4111", debit: creance, credit: 0 });
-  if (avance > 0) lines.push({ account: "487", debit: avance, credit: 0 });
+  if (creance > 0) lines.push({ account: compteOperation("clients_eleves"), debit: creance, credit: 0 });
+  if (avance > 0) lines.push({ account: compteOperation("produits_constates_avance", "gourdes"), debit: avance, credit: 0 });
   Object.keys(prod).sort().forEach((k) => { if (prod[k] > 0) lines.push({ account: k, debit: 0, credit: prod[k] }); });
-  if (tva > 0) lines.push({ account: "405", debit: 0, credit: tva });
+  if (tva > 0) lines.push({ account: cleTaxeCollectee(), debit: 0, credit: tva });
   const ids = new Set(due.map((c) => c.id));
   return { lines, ids, count: due.length, total: ecR2(creance + avance) };
 }
@@ -149,7 +150,7 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
   const [tab, setTab] = useState(role === "Vendeur" ? "recus" : "apercu");
   // Les comptes de l'école sont créés par un administrateur ou un gestionnaire (le rôle Vendeur n'a pas le droit d'écrire le plan comptable)
   useEffect(() => {
-    if (canEdit && typeof setAccounts === "function" && Array.isArray(accounts) && accounts.length > 0) ecAjouterComptes(accounts, setAccounts, ["4111", "7061", "7062", "7068", "709"]);
+    if (canEdit && typeof setAccounts === "function" && Array.isArray(accounts) && accounts.length > 0) ecAjouterComptes(accounts, setAccounts, [compteOperation("clients_eleves"), compteOperation("scolarite"), compteOperation("inscription"), compteOperation("autres_frais_scolaires"), compteOperation("rabais_scolarite")]);
   }, [canEdit, accounts.length]);
   const years = ecRows(ecole, "year");
   const classes = ecRows(ecole, "class");
@@ -249,7 +250,7 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
             <div key={t} className="ec-kpi"><div className="text-xs" style={{ color: "#8A8370" }}>{l}</div><div className="display text-lg tabular" data-testid={t} style={{ color: "#152238" }}>{v}</div></div>
           ))}
         </div>
-        <div className="text-xs mb-5" style={{ color: "#7A7460" }}>Avances reçues sur des échéances à venir (compte 487) : <span className="tabular" data-testid="ecole-kpi-avances">{fmt(avances)}</span> · Échéances échues à constater en comptabilité : <span data-testid="ecole-kpi-aconstater">{aConstater.length}</span></div>
+        <div className="text-xs mb-5" style={{ color: "#7A7460" }}>Avances reçues sur des échéances à venir (compte {codeAffiche("487")}) : <span className="tabular" data-testid="ecole-kpi-avances">{fmt(avances)}</span> · Échéances échues à constater en comptabilité : <span data-testid="ecole-kpi-aconstater">{aConstater.length}</span></div>
         <div className="grid md:grid-cols-2 gap-4 mb-4">
           <div><div className="display text-base mb-2" style={{ color: "#152238" }}>Échéances des 30 prochains jours</div>
             {aVenir.length === 0 ? <div className="text-sm" style={{ color: "#8A8370" }}>Aucune échéance à venir dans les 30 jours.</div> : (
@@ -669,7 +670,7 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
   );
 
   // ───────── Frais ─────────
-  const [fe, setFe] = useBrouillon("ecole-frais", { label: "", amount: "", nb: "1", firstDue: "", account: "7061", classIds: [], tca: false, optional: false, perCredit: false, semesterId: "" });
+  const [fe, setFe] = useBrouillon("ecole-frais", { label: "", amount: "", nb: "1", firstDue: "", account: compteOperation("scolarite"), classIds: [], tca: false, optional: false, perCredit: false, semesterId: "" });
   const addFee = () => {
     if (!canEdit) return;
     if (!year) { showToast("Créez d'abord une " + V.annee + "."); return; }
@@ -748,7 +749,7 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
     if (isLocked(today, settings)) { showToast("La période comptable est clôturée jusqu'au " + settings.lockDate + " inclus : impossible de constater à cette date."); return; }
     const r = ecReconnaitre(charges.filter((c) => c.yearId === (year && year.id)), today);
     if (!r) { showToast("Aucune échéance échue à constater."); return; }
-    ecAjouterComptes(accounts, setAccounts, ["4111", ...r.lines.map((l) => l.account).filter((a) => EC_COMPTES[a])]);
+    ecAjouterComptes(accounts, setAccounts, [compteOperation("clients_eleves"), ...r.lines.map((l) => l.account).filter((a) => EC_COMPTES[a])]);
     const e = postEntry(today, "Frais scolaires — échéances échues au " + ecDateFr(today) + " (" + r.count + ")", r.lines, { kind: "ecole" });
     setEcole((prev) => (prev || []).map((x) => (x.type === "charge" && r.ids.has(x.id) ? { ...x, recognized: true, recognizedAt: today, entryId: e.id } : x)));
     showToast(r.count + " échéance(s) constatée(s) en comptabilité."); logAudit("Écoles", "Échéances constatées", r.count + " — " + fmt(r.total));
@@ -803,7 +804,7 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
     // 1) constater d'abord les échéances échues de cette famille, pour que le paiement les solde (et non une avance)
     let work = charges.map((c) => ({ ...c }));
     const rec = ecReconnaitre(work.filter((c) => c.familyId === fp.familyId), fp.date);
-    const codes = ["4111", "487"];
+    const codes = [compteOperation("clients_eleves"), compteOperation("produits_constates_avance", "gourdes")];
     let recEntry = null;
     if (rec) {
       recEntry = { lines: rec.lines };
@@ -814,14 +815,14 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
     if (left > 0.004) { showToast("Le paiement n'a pas pu être réparti : vérifiez les échéances de la famille."); return; }
     const aSolder = ecR2(alloc.filter((a) => !a.toAdvance).reduce((s, a) => s + a.amount, 0));
     const enAvance = ecR2(alloc.filter((a) => a.toAdvance).reduce((s, a) => s + a.amount, 0));
-    const compte = fp.mode === "banque" ? "512" : "530";
+    const compte = fp.mode === "banque" ? compteOperation("banque") : compteOperation("caisse");
     ecAjouterComptes(accounts, setAccounts, codes, role);
     const fam = families.find((f) => f.id === fp.familyId) || {};
     let recId = null;
     if (recEntry) recId = postEntry(fp.date, "Frais scolaires — échéances échues au " + ecDateFr(fp.date) + " (" + fam.name + ")", recEntry.lines, { kind: "ecole" }).id;
     const lines = [{ account: compte, debit: montant, credit: 0 }];
-    if (aSolder > 0) lines.push({ account: "4111", debit: 0, credit: aSolder });
-    if (enAvance > 0) lines.push({ account: "487", debit: 0, credit: enAvance });
+    if (aSolder > 0) lines.push({ account: compteOperation("clients_eleves"), debit: 0, credit: aSolder });
+    if (enAvance > 0) lines.push({ account: compteOperation("produits_constates_avance", "gourdes"), debit: 0, credit: enAvance });
     const number = prochainNumero();
     const e = postEntry(fp.date, "Encaissement scolarité " + number + " — " + fam.name, lines, { kind: "ecole" });
     const receipt = { type: "receipt", id: ecId(), number, familyId: fp.familyId, studentId: fp.studentId || "", date: fp.date, createdAt: new Date().toISOString(), amount: montant, mode: fp.mode, payer: fp.payer.trim(), allocations: alloc, entryId: e.id, status: "valide", by: currentUserEmail || "" };
@@ -843,12 +844,12 @@ function EcolesModule({ ecole: ecoleTout, setEcole: setEcoleBrut, entries, setEn
     if (!canEdit || r.status === "annulé") return;
     if (isLocked(today, settings)) { showToast("La période comptable est clôturée jusqu'au " + settings.lockDate + " inclus : impossible d'annuler ce reçu."); return; }
     if (typeof window !== "undefined" && window.confirm && !window.confirm("Annuler le reçu " + r.number + " ? Une écriture inverse sera passée.")) return;
-    const compte = r.mode === "banque" ? "512" : "530";
+    const compte = r.mode === "banque" ? compteOperation("banque") : compteOperation("caisse");
     let sur4111 = 0, sur487 = 0;
     r.allocations.forEach((a) => { const c = charges.find((x) => x.id === a.chargeId); if (c && !c.recognized) sur487 = ecR2(sur487 + a.amount); else sur4111 = ecR2(sur4111 + a.amount); });
     const lines = [];
-    if (sur4111 > 0) lines.push({ account: "4111", debit: sur4111, credit: 0 });
-    if (sur487 > 0) lines.push({ account: "487", debit: sur487, credit: 0 });
+    if (sur4111 > 0) lines.push({ account: compteOperation("clients_eleves"), debit: sur4111, credit: 0 });
+    if (sur487 > 0) lines.push({ account: compteOperation("produits_constates_avance", "gourdes"), debit: sur487, credit: 0 });
     lines.push({ account: compte, debit: 0, credit: ecR2(sur4111 + sur487) });
     const e = postEntry(today, "Annulation du reçu " + r.number + " (écriture inverse)", lines, { kind: "ecole" });
     const parCharge = {}; r.allocations.forEach((a) => { parCharge[a.chargeId] = a; });

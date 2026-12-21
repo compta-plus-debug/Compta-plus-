@@ -1,11 +1,12 @@
 // ═══ MODULE ═══
 // @module Rapports et bilans
 // @depends CalendrierFiscalPanel, ComparatifPanel, DeclarationIRPanel, DeclarationTCAPanel, Download
+//   planComptableCourant, estCompteClient
 //   EC_BALANCE_COLS, EC_JOURNAL_COLS, FileDown, GroupedTabNav, MENTION_EXPERT
 //   MENTION_EXPERT_COURTE, Printer, RetenuesPrestationsPanel, SimpleDonutChart, SimpleLineChart
 //   VersementsAnnuelsPanel, computeBalances, downloadEtatsFinanciersPDF, downloadTablePDF
 //   ecBalanceRows, ecCsv, ecDownloadCsv, ecJournalRows, fmt, loansTotals, monthLabel, rangModule
-//   todayStr, useBackNav, useMemo, useState
+//   todayStr, useBackNav, useMemo, useState, estCompteTresorerie, estCompteCaisse
 // @exports BilanClasseView, RapportsModule, bilanClasse
 // ═══ FIN DE L'EN-TÊTE ═══
 function buildLedger(entries, accountCode, from, to) {
@@ -36,14 +37,33 @@ function fmtDC(n) {
 }
 
 // ── Chantier D : bilan classé, classement des flux de trésorerie ─────────────
+// PCN : classe 2 = stocks, 3 = immobilisations (39 = amortissements, sauf 397 dépréciation des stocks),
+// 42 et 50 = emprunts, 487 = provisions pour risques.
+function bdSectionPcn(a, c) {
+  if (a.type === "Actif") {
+    if (estCompteTresorerie(c)) return "treso";
+    if (c.startsWith("397") || c.startsWith("2")) return "stocks";
+    if (c.startsWith("39")) return "amort";
+    if (c.startsWith("3")) return "immo";
+    return "creances";
+  }
+  if (a.type === "Capitaux propres") return "capitaux";
+  if (a.type === "Passif") {
+    if (c.startsWith("487")) return "provisions";
+    if (c.startsWith("42") || c.startsWith("50")) return "dettesFin";
+    return "dettesExpl";
+  }
+  return null;
+}
 // Rubrique de bilan d'un compte, d'après son type et le début de son code.
 function bdAccountSection(a) {
   const c = String(a.code);
+  if (planComptableCourant() === "pcn") return bdSectionPcn(a, c);
   if (a.type === "Actif") {
+    if (estCompteTresorerie(c)) return "treso"; // caisse, banque, effets à encaisser : selon le plan en vigueur
     if (c.startsWith("28") || c.startsWith("29")) return "amort";
     if (c.startsWith("2")) return "immo";
     if (c.startsWith("37") || c.startsWith("39")) return "stocks";
-    if (c.startsWith("5")) return "treso";
     return "creances"; // clients, factures à établir, provisions clients, charges constatées d'avance, autres actifs
   }
   if (a.type === "Capitaux propres") return "capitaux";
@@ -54,17 +74,33 @@ function bdAccountSection(a) {
   }
   return null;
 }
+// Placement d'un compte selon le SENS de son solde, sans compensation entre comptes :
+// - un compte de dette au solde débiteur (acompte versé, avance à un fournisseur, 407…) passe à l'actif ;
+// - un compte client au solde créditeur (avance reçue) passe au passif ;
+// - une banque au solde créditeur (découvert) passe au passif, en dettes financières ;
+//   une caisse négative reste à l'actif : elle signale une erreur de saisie, elle n'est pas compensée.
+// Renvoie { sec, solde, deplace } : rubrique de bilan et montant positif dans cette rubrique.
+function bdPlacement(a, bal) {
+  const sec = bdAccountSection(a);
+  const c = String(a.code);
+  const pcn = planComptableCourant() === "pcn";
+  const estBanque = pcn ? /^11/.test(c) : c.startsWith("512");
+  if (a.type === "Passif" && (sec === "dettesExpl" || sec === "dettesFin") && bal > 0.004) return { sec: "creances", solde: bal, deplace: true };
+  if (a.type === "Actif" && sec === "creances" && estCompteClient(c) && bal < -0.004) return { sec: "dettesExpl", solde: -bal, deplace: true };
+  if (a.type === "Actif" && sec === "treso" && estBanque && bal < -0.004) return { sec: "dettesFin", solde: -bal, deplace: true };
+  if (!sec) return { sec: null, solde: 0, deplace: false };
+  return { sec, solde: a.type === "Actif" ? bal : -bal, deplace: false };
+}
 // Bilan classé : chaque compte d'actif ou de passif tombe dans UNE seule rubrique,
 // si bien que les totaux sont identiques à ceux du bilan simplifié.
 function bilanClasse(accounts, balances, resultat) {
   const acc = { immo: [], amort: [], stocks: [], creances: [], treso: [], capitaux: [], provisions: [], dettesFin: [], dettesExpl: [] };
   accounts.forEach((a) => {
-    const sec = bdAccountSection(a);
-    if (!sec) return;
     const bal = balances[a.code] || 0;
-    const solde = a.type === "Actif" ? bal : -bal;
+    const { sec, solde, deplace } = bdPlacement(a, bal);
+    if (!sec) return;
     if (Math.round(solde * 100) === 0) return;
-    acc[sec].push({ code: a.code, name: a.name, solde });
+    acc[sec].push({ code: a.code, name: a.name + (deplace ? (sec === "creances" ? " (solde débiteur)" : sec === "dettesFin" ? " (découvert)" : " (solde créditeur)") : ""), solde });
   });
   const sum = (k) => acc[k].reduce((t, x) => t + x.solde, 0);
   const sums = {
@@ -165,19 +201,25 @@ function BilanClasseView({ cur, prev }) {
 }
 
 // Classement des flux de trésorerie (méthode directe). Pour chaque écriture touchant
-// la caisse (530) ou la banque (512), la variation de trésorerie est répartie entre
+// un compte de trésorerie (caisse, banque, compte en devises), la variation de trésorerie est répartie entre
 // les trois catégories selon le compte de contrepartie de chaque ligne. La somme des
 // trois montants est toujours égale à la variation réelle de trésorerie de l'écriture.
 function fluxClassOf(code) {
   const c = String(code);
+  if (planComptableCourant() === "pcn") {
+    if ((c.startsWith("3") && !c.startsWith("39")) || c.startsWith("4110")) return "investissement";
+    if ((c.startsWith("39") && !c.startsWith("397")) || c === "171" || c.startsWith("6851") || c.startsWith("7851")) return "investissement"; // cession : amortissements, créance, plus ou moins-value
+    return /^(42|50|54|55|56|481)/.test(c) ? "financement" : "exploitation";
+  }
   if ((c.startsWith("2") && !c.startsWith("28") && !c.startsWith("29")) || c.startsWith("404")) return "investissement";
+  if (c.startsWith("28") || c.startsWith("29") || c === "462" || c === "775" || c === "675") return "investissement"; // cession : amortissements, créance, prix et valeur comptable
   if (/^(10|11|12|13|14|16|17|45)/.test(c)) return "financement";
   return "exploitation";
 }
 function fluxSplit(entry) {
   const out = { exploitation: 0, investissement: 0, financement: 0 };
   const lines = entry.lines || [];
-  const isCash = (a) => a === "530" || a === "512";
+  const isCash = (a) => estCompteTresorerie(a);
   if (!lines.some((l) => isCash(l.account))) return out;
   lines.forEach((l) => {
     if (isCash(l.account)) return;
@@ -238,8 +280,17 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
   const totalCharges = chargesAccounts.reduce((s, a) => s + a.solde, 0);
   const resultat = totalProduits - totalCharges;
 
-  const actifAccounts = accounts.filter((a) => a.type === "Actif").map((a) => ({ ...a, solde: balances[a.code] || 0 }));
-  const passifAccounts = accounts.filter((a) => a.type === "Passif").map((a) => ({ ...a, solde: -(balances[a.code] || 0) }));
+  // Placement par sens du solde (voir bdPlacement) : même règle que le bilan classé, donc mêmes totaux.
+  const placeSimple = (a) => bdPlacement(a, balances[a.code] || 0);
+  const versActif = (sec) => sec === "creances";
+  const actifAccounts = [
+    ...accounts.filter((a) => a.type === "Actif" && !placeSimple(a).deplace).map((a) => ({ ...a, solde: balances[a.code] || 0 })),
+    ...accounts.filter((a) => a.type === "Passif" && placeSimple(a).deplace && versActif(placeSimple(a).sec)).map((a) => ({ ...a, name: a.name + " (solde débiteur)", solde: balances[a.code] || 0 })),
+  ];
+  const passifAccounts = [
+    ...accounts.filter((a) => a.type === "Passif" && !placeSimple(a).deplace).map((a) => ({ ...a, solde: -(balances[a.code] || 0) })),
+    ...accounts.filter((a) => a.type === "Actif" && placeSimple(a).deplace).map((a) => ({ ...a, name: a.name + (placeSimple(a).sec === "dettesFin" ? " (découvert)" : " (solde créditeur)"), solde: placeSimple(a).solde })),
+  ];
   const capitauxAccounts = accounts.filter((a) => a.type === "Capitaux propres").map((a) => ({ ...a, solde: -(balances[a.code] || 0) }));
   const totalActif = actifAccounts.reduce((s, a) => s + a.solde, 0);
   const totalPassif = passifAccounts.reduce((s, a) => s + a.solde, 0) + capitauxAccounts.reduce((s, a) => s + a.solde, 0) + resultat;
@@ -527,6 +578,11 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
         </div>
       )}
 
+      {tab === "bilan" && accounts.filter((a) => estCompteCaisse(a.code) && (balances[a.code] || 0) < -0.004).map((a) => (
+        <div key={a.code} className="rounded-lg px-4 py-3 mb-3 text-sm" role="alert" data-testid="bilan-alerte-caisse" style={{ background: "#FFF4F0", border: "1px solid #E8B7A8", color: "#A6432F" }}>
+          Alerte — caisse négative : {a.code} — {a.name} ({fmt(balances[a.code] || 0)}). Elle reste à l'actif en négatif, sans compensation : vérifiez les sorties de caisse et leurs dates.
+        </div>
+      ))}
       {tab === "bilan" && (
         <div className="flex flex-wrap gap-2 mb-4" data-testid="bilan-toggle">
           <button onClick={() => setBilanView("simplifie")} className="px-3 py-1.5 rounded text-xs" style={bilanView === "simplifie" ? { background: "#152238", color: "#fff" } : { border: "1px solid #DDD6C4", color: "#152238" }}>Présentation simplifiée</button>
@@ -599,15 +655,15 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
       )}
 
       {tab === "fluxTresorerie" && (() => {
-        // Méthode directe : chaque mouvement touchant la caisse (530) ou la banque
-        // (512) est réparti selon le compte en contrepartie de chaque ligne (voir
+        // Méthode directe : chaque mouvement touchant un compte de trésorerie
+        // (voir estCompteTresorerie) est réparti selon le compte en contrepartie de chaque ligne (voir
         // fluxSplit) — immobilisations (2xx hors amortissements) et fournisseurs
         // d'immobilisations (404) → investissement ; capital, réserves, report,
         // emprunts (16x/17x) et comptes d'associés/dividendes (45x) → financement ;
         // tout le reste → exploitation. Purement une lecture des écritures déjà
         // enregistrées : aucune donnée n'est créée ni modifiée par cet écran.
         const cashMovement = (entry) =>
-          (entry.lines || []).reduce((s, l) => s + (l.account === "530" || l.account === "512" ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0);
+          (entry.lines || []).reduce((s, l) => s + (estCompteTresorerie(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0);
 
         const periodEntries = entries.filter((e) => (!fluxFrom || e.date >= fluxFrom) && (!fluxTo || e.date <= fluxTo) && cashMovement(e) !== 0);
         const buckets = { exploitation: [], investissement: [], financement: [] };
@@ -620,7 +676,7 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
 
         const tresorerie = (upTo) => entries
           .filter((e) => (!upTo || e.date <= upTo))
-          .reduce((s, e) => s + (e.lines || []).reduce((s2, l) => s2 + ((l.account === "530" || l.account === "512") ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0);
+          .reduce((s, e) => s + (e.lines || []).reduce((s2, l) => s2 + (estCompteTresorerie(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0);
         const tresorerieDebut = fluxFrom ? tresorerie(new Date(new Date(fluxFrom).getTime() - 86400000).toISOString().slice(0, 10)) : 0;
         const tresorerieFin = tresorerie(fluxTo || null);
 

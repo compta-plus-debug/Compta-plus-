@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Immobilier
-// @depends EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+// @depends compteNature, MSG_NATURE_SANS_COMPTE, EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
+//   cleTaxeCollectee, compteOperation
 //   ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useBrouillon
 //   useState
 // @exports ImmobilierModule
@@ -13,25 +14,25 @@
 //  • loyer émis : Débit 411 (total) / Crédit 706 (loyers), 708 (charges refacturées) et 445 (taxe, seulement si activée) ;
 //  • encaissement : Débit caisse ou banque / Crédit 411 ;
 //  • dépôt de garantie reçu : Débit caisse ou banque / Crédit 165 ; rendu : Débit 165 / Crédit caisse ou banque (et 708 pour la retenue) ;
-//  • dépense d'un bien : Débit 6152 entretien et réparations, 6411 impôts fonciers, 616 assurance, 605 eau et électricité, 628 autres /
+//  • dépense d'un bien : Débit 6152 entretien et réparations, 63512 impôts fonciers, 616 assurance, 6061 eau et électricité, 628 autres /
 //    Crédit caisse, banque ou 401 (à payer) ;
 //  • toute annulation passe une écriture inverse.
-// Les comptes 706, 708, 165, 6152, 6411, 616, 605 et 628 sont à confirmer avec l'expert-comptable.
+// Les comptes 706, 708, 165, 6152, 63512, 616, 6061 et 628 sont à confirmer avec l'expert-comptable.
 
-const IM_DEPENSES = [["entretien", "Entretien et réparations", "6152"], ["taxes", "Impôts fonciers et taxes", "6411"], ["assurance", "Assurance du bien", "616"], ["eau", "Eau, électricité (parties communes ou à charge)", "605"], ["autre", "Autres frais", "628"]];
+const IM_DEPENSES = [["entretien", "Entretien et réparations", "6152"], ["taxes", "Impôts fonciers et taxes", "63512"], ["assurance", "Assurance du bien", "616"], ["eau", "Eau, électricité (parties communes ou à charge)", "6061"], ["autre", "Autres frais", "628"]];
 const IM_COMPTES = {
   "411": { name: "Clients (locataires)", type: "Actif" },
   "401": { name: "Fournisseurs", type: "Passif" },
   "405": { name: "T.C.A. à payer", type: "Passif" },
-  "445": { name: "Taxe collectée (ancien code, écritures antérieures)", type: "Passif" },
+  "445": { name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   "165": { name: "Dépôts et cautionnements reçus", type: "Passif" },
-  "706": { name: "Loyers", type: "Produit" },
+  "7069": { name: "Loyers", type: "Produit" },
   "708": { name: "Charges locatives refacturées et produits annexes", type: "Produit" },
   "6152": { name: "Entretien et réparations des immeubles", type: "Charge" },
-  "6411": { name: "Impôts fonciers et taxes annexes", type: "Charge" },
-  "616": { name: "Primes d'assurance", type: "Charge" },
-  "605": { name: "Eau, électricité, énergie", type: "Charge" },
-  "628": { name: "Autres frais de gestion locative", type: "Charge" },
+  "63512": { name: "Impôts fonciers et taxes annexes", type: "Charge" },
+  "616": { name: "Assurances", type: "Charge" },
+  "6061": { name: "Eau, électricité, énergie", type: "Charge" },
+  "628": { name: "Autres charges externes", type: "Charge" },
   "512": { name: "Banque", type: "Actif" },
   "530": { name: "Caisse", type: "Actif" },
 };
@@ -88,7 +89,7 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
   const nomLoc = (id) => (locataires.find((x) => x.id === id) || {}).name || "—";
   const bauxActifs = baux.filter((b) => b.status !== "termine");
   const bailDuBien = (id) => bauxActifs.find((b) => b.propertyId === id);
-  const compteMode = (m) => (m === "banque" ? "512" : m === "apayer" ? "401" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : m === "apayer" ? compteOperation("fournisseurs", "local") : compteOperation("caisse"));
   const maj = (id, fn) => setImmo((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   const ajouter = (rec) => setImmo((prev) => [...(prev || []), rec]);
   const ecrire = (date, label, lines, dossierId) => {
@@ -226,8 +227,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (!canEdit || b.depositStatus || !(b.deposit > 0)) return;
     if (!verifDate(dp.date, "enregistrer ce dépôt")) return;
     const cpt = compteMode(dp.mode === "banque" ? "banque" : "caisse");
-    imAjouterComptes(accounts, setAccounts, [cpt, "165"]);
-    const e = ecrire(dp.date, "Dépôt de garantie " + b.number + " — " + nomLoc(b.tenantId), [{ account: cpt, debit: b.deposit, credit: 0 }, { account: "165", debit: 0, credit: b.deposit }], b.id);
+    imAjouterComptes(accounts, setAccounts, [cpt, compteOperation("depots_recus")]);
+    const e = ecrire(dp.date, "Dépôt de garantie " + b.number + " — " + nomLoc(b.tenantId), [{ account: cpt, debit: b.deposit, credit: 0 }, { account: compteOperation("depots_recus"), debit: 0, credit: b.deposit }], b.id);
     maj(b.id, (r) => ({ ...r, depositStatus: "recu", depositDate: dp.date, depositEntryId: e.id }));
     showToast("Dépôt de garantie de " + fmt(b.deposit) + " enregistré."); logAudit("Immobilier", "Dépôt reçu", b.number + " — " + fmt(b.deposit));
   };
@@ -247,8 +248,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (!verifDate(dp.date, "rendre ce dépôt")) return;
     const retenue = imR2(b.deposit - rendu);
     const cpt = compteMode(dp.mode === "banque" ? "banque" : "caisse");
-    imAjouterComptes(accounts, setAccounts, [cpt, "165", ...(retenue > 0 ? ["708"] : [])]);
-    const e = ecrire(dp.date, "Restitution dépôt " + b.number + " — " + nomLoc(b.tenantId) + (retenue > 0 ? " (retenue " + fmt(retenue) + ")" : ""), [{ account: "165", debit: b.deposit, credit: 0 }, { account: cpt, debit: 0, credit: rendu }, { account: "708", debit: 0, credit: retenue }], b.id);
+    imAjouterComptes(accounts, setAccounts, [cpt, compteOperation("depots_recus"), ...(retenue > 0 ? [compteOperation("charges_locatives_refacturees", "retenue")] : [])]);
+    const e = ecrire(dp.date, "Restitution dépôt " + b.number + " — " + nomLoc(b.tenantId) + (retenue > 0 ? " (retenue " + fmt(retenue) + ")" : ""), [{ account: compteOperation("depots_recus"), debit: b.deposit, credit: 0 }, { account: cpt, debit: 0, credit: rendu }, { account: compteOperation("charges_locatives_refacturees", "retenue"), debit: 0, credit: retenue }], b.id);
     maj(b.id, (r) => ({ ...r, depositStatus: "rendu", depositRendu: rendu, depositRetenue: retenue, depositReturnEntryId: e.id, depositReturnDate: dp.date }));
     setDp({ ...dp, rendu: "" });
     showToast("Dépôt restitué : " + fmt(rendu) + (retenue > 0 ? " (retenue " + fmt(retenue) + ")" : "") + "."); logAudit("Immobilier", "Dépôt restitué", b.number + " — " + fmt(rendu));
@@ -332,8 +333,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     const tca = tcaOn ? imR2(ht * tcaRate / 100) : 0;
     const total = imR2(ht + tca);
     const number = numero("LY", loyers, today);
-    imAjouterComptes(accounts, setAccounts, ["411", "706", ...(charges > 0 ? ["708"] : []), ...(tca > 0 ? ["405"] : [])]);
-    const e = ecrire(today, "Loyer " + number + " (" + imPeriode(periode) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "405", debit: 0, credit: tca }], number);
+    imAjouterComptes(accounts, setAccounts, [compteOperation("clients", "haiti"), compteOperation("loyers_immobilier"), ...(charges > 0 ? [compteOperation("charges_locatives_refacturees", "refacturation")] : []), ...(tca > 0 ? [cleTaxeCollectee()] : [])]);
+    const e = ecrire(today, "Loyer " + number + " (" + imPeriode(periode) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), [{ account: compteOperation("clients", "haiti"), debit: total, credit: 0 }, { account: compteOperation("loyers_immobilier"), debit: 0, credit: rent }, { account: compteOperation("charges_locatives_refacturees", "refacturation"), debit: 0, credit: charges }, { account: cleTaxeCollectee(), debit: 0, credit: tca }], number);
     const id = imId();
     const r = { type: "rent", id, number, date: today, period: periode, dueDate: echeanceDe(periode, bail.dueDay), leaseId: bail.id, propertyId: bail.propertyId, tenantId: bail.tenantId, rent, charges, ht, tcaRate: tca > 0 ? tcaRate : 0, tca, total, entryId: e.id, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" };
     ajouter(r);
@@ -352,16 +353,16 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (!verifDate(today, "émettre ces loyers")) return;
     // émission groupée : numéros attribués en séquence
     const base = loyers.filter((r) => String(r.number || "").startsWith("LY-" + today.slice(0, 4) + "-")).reduce((m, r) => Math.max(m, Number(String(r.number).split("-")[2]) || 0), 0);
-    const nouveaux = []; const ecritures = []; const codes = ["411", "706"];
+    const nouveaux = []; const ecritures = []; const codes = ["411", compteOperation("loyers_immobilier")];
     liste.forEach((bail, i) => {
       const rent = imR2(bail.rent), charges = imR2(bail.charges), ht = imR2(rent + charges);
       if (!(ht > 0)) return;
       const tca = tcaOn ? imR2(ht * tcaRate / 100) : 0;
       const total = imR2(ht + tca);
       const number = "LY-" + today.slice(0, 4) + "-" + String(base + nouveaux.length + 1).padStart(4, "0");
-      if (charges > 0) codes.push("708"); if (tca > 0) codes.push("405");
+      if (charges > 0) codes.push(compteOperation("charges_locatives_refacturees", "refacturation")); if (tca > 0) codes.push(cleTaxeCollectee());
       const eid = uid();
-      ecritures.push({ id: eid, date: today, createdAt: new Date().toISOString(), label: "Loyer " + number + " (" + imPeriode(genP) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), lines: [{ account: "411", debit: total, credit: 0 }, { account: "706", debit: 0, credit: rent }, { account: "708", debit: 0, credit: charges }, { account: "405", debit: 0, credit: tca }].filter((l) => l.debit > 0 || l.credit > 0), kind: "immo", dossierId: number });
+      ecritures.push({ id: eid, date: today, createdAt: new Date().toISOString(), label: "Loyer " + number + " (" + imPeriode(genP) + ") — " + nomLoc(bail.tenantId) + " / " + nomBien(bail.propertyId), lines: [{ account: compteOperation("clients", "haiti"), debit: total, credit: 0 }, { account: compteOperation("loyers_immobilier"), debit: 0, credit: rent }, { account: compteOperation("charges_locatives_refacturees", "refacturation"), debit: 0, credit: charges }, { account: cleTaxeCollectee(), debit: 0, credit: tca }].filter((l) => l.debit > 0 || l.credit > 0), kind: "immo", dossierId: number });
       nouveaux.push({ type: "rent", id: imId(), number, date: today, period: genP, dueDate: echeanceDe(genP, bail.dueDay), leaseId: bail.id, propertyId: bail.propertyId, tenantId: bail.tenantId, rent, charges, ht, tcaRate: tca > 0 ? tcaRate : 0, tca, total, entryId: eid, status: "emise", payments: [], createdAt: new Date().toISOString(), by: currentUserEmail || "" });
     });
     if (!nouveaux.length) { showToast("Les loyers à émettre sont à zéro."); return; }
@@ -392,8 +393,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (amount > s.reste + 0.004) { showToast("Le montant dépasse le reste à payer (" + fmt(s.reste) + ")."); return; }
     if (!verifDate(pp.date, "enregistrer cet encaissement")) return;
     const cpt = compteMode(pp.mode === "banque" ? "banque" : "caisse");
-    imAjouterComptes(accounts, setAccounts, [cpt, "411"]);
-    const e = ecrire(pp.date, "Encaissement loyer " + r.number + " — " + nomLoc(r.tenantId), [{ account: cpt, debit: amount, credit: 0 }, { account: "411", debit: 0, credit: amount }], r.id);
+    imAjouterComptes(accounts, setAccounts, [cpt, compteOperation("clients", "haiti")]);
+    const e = ecrire(pp.date, "Encaissement loyer " + r.number + " — " + nomLoc(r.tenantId), [{ account: cpt, debit: amount, credit: 0 }, { account: compteOperation("clients", "haiti"), debit: 0, credit: amount }], r.id);
     maj(r.id, (x) => ({ ...x, payments: [...(x.payments || []), { id: imId(), date: pp.date, amount, mode: pp.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
     setPp({ ...pp, amount: "" }); showToast("Encaissement de " + fmt(amount) + " enregistré."); logAudit("Immobilier", "Loyer encaissé", r.number + " — " + fmt(amount));
   };
@@ -481,7 +482,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (fd.mode === "apayer" && !fd.supplier.trim()) { showToast("Pour une dépense à payer plus tard, indiquez le fournisseur."); return; }
     if (!verifDate(fd.date, "enregistrer cette dépense")) return;
     const def = IM_DEPENSES.find((x) => x[0] === fd.kind) || IM_DEPENSES[0];
-    const compte = def[2], cpt = compteMode(fd.mode);
+    const compte = compteNature(def[2]), cpt = compteMode(fd.mode);
+    if (!compte) { showToast(MSG_NATURE_SANS_COMPTE); return; }
     const label = fd.label.trim() || def[1];
     imAjouterComptes(accounts, setAccounts, [compte, cpt]);
     const e = ecrire(fd.date, "Bien " + nomBien(fd.propertyId) + " — " + label, [{ account: compte, debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], fd.propertyId);
@@ -506,8 +508,8 @@ function ImmobilierModule({ suppliers, immo, setImmo, entries, setEntries, accou
     if (!verifDate(rg.date, "enregistrer ce règlement")) return;
     if (rg.date < x.date) { showToast("Le règlement ne peut pas précéder la dépense."); return; }
     const cpt = compteMode(rg.mode === "banque" ? "banque" : "caisse");
-    imAjouterComptes(accounts, setAccounts, [cpt, "401"]);
-    const e = ecrire(rg.date, "Règlement " + (x.supplier || "fournisseur") + " — " + x.label, [{ account: "401", debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], x.propertyId);
+    imAjouterComptes(accounts, setAccounts, [cpt, compteOperation("fournisseurs", "local")]);
+    const e = ecrire(rg.date, "Règlement " + (x.supplier || "fournisseur") + " — " + x.label, [{ account: compteOperation("fournisseurs", "local"), debit: amount, credit: 0 }, { account: cpt, debit: 0, credit: amount }], x.propertyId);
     maj(x.id, (r) => ({ ...r, settlements: [...(r.settlements || []), { id: imId(), date: rg.date, amount, mode: rg.mode, entryId: e.id, status: "valide" }] }));
     setRg({ ...rg, amount: "" }); showToast("Règlement de " + fmt(amount) + " enregistré."); logAudit("Immobilier", "Dette réglée", (x.supplier || "") + " — " + fmt(amount));
   };

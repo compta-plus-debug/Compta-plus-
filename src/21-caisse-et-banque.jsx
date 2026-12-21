@@ -5,6 +5,7 @@
 //   _membership, detectAmountAnomaly, detectDuplicateAnomaly, detectRareAccountAnomaly, fmt
 //   isFutureDate, isLocked, rangModule, simpleEntry, todayStr, uid, useAssistedAnomalyGate
 //   useBrouillon, useMemo, useState
+//   compteOperation, confirmerSortieSoldeNegatif
 // @exports CaisseBanqueModule
 // ═══ FIN DE L'EN-TÊTE ═══
 const COUNTERPART_TYPES = ["Actif", "Passif", "Capitaux propres", "Charge", "Produit"];
@@ -16,7 +17,7 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
   const [tab, setTab] = useState("caisse"); // "caisse" | "banque"
   const [expanded, setExpanded] = useState(null);
   const accountName = (code) => accounts.find((a) => a.code === code)?.name || code;
-  const compteCode = tab === "caisse" ? "530" : "512";
+  const compteCode = tab === "caisse" ? compteOperation("caisse") : compteOperation("banque");
   const counterparts = accounts.filter((a) => a.code !== compteCode);
 
   const [form, setForm] = useBrouillon("caisse-banque", {
@@ -71,6 +72,8 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
       showToast(`La période comptable est clôturée jusqu'au ${settings.lockDate} inclus. Impossible d'enregistrer une opération à cette date.`);
       return;
     }
+    // v414 — avertissement si le décaissement rend la caisse ou la banque négative.
+    if (form.sens === "sortie" && !confirmerSortieSoldeNegatif(accounts, entries, compteCode, Number(form.amount), tab === "caisse" ? "la caisse" : "la banque")) return;
     const debit = form.sens === "entree" ? compteCode : form.counterpart;
     const credit = form.sens === "entree" ? form.counterpart : compteCode;
     const commitOp = () => {
@@ -159,12 +162,14 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
     try { if (v) window.localStorage.setItem(cashCeilingKey, v); else window.localStorage.removeItem(cashCeilingKey); } catch (e) {}
   };
   const [tf, setTf] = useState({ date: todayStr(), type: "depot", amount: "", ref: "" });
-  const soldeCaisse = balances["530"] || 0;
-  const soldeBanque = balances["512"] || 0;
+  const CPT_CAISSE = compteOperation("caisse");
+  const CPT_BANQUE = compteOperation("banque");
+  const soldeCaisse = balances[CPT_CAISSE] || 0;
+  const soldeBanque = balances[CPT_BANQUE] || 0;
   const ceilingNum = Number(cashCeiling) || 0;
   const excessCash = ceilingNum > 0 ? Math.max(0, soldeCaisse - ceilingNum) : 0;
   const transfers = useMemo(
-    () => entries.filter((e) => e.transfer && e.lines.some((l) => l.account === "530") && e.lines.some((l) => l.account === "512")),
+    () => entries.filter((e) => e.transfer && e.lines.some((l) => l.account === CPT_CAISSE) && e.lines.some((l) => l.account === CPT_BANQUE)),
     [entries]
   );
 
@@ -194,7 +199,7 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
     const refTxt = (tf.ref || "").trim();
     const label = `${isDepot ? "Dépôt en banque" : "Retrait de la banque"}${refTxt ? ` — réf. ${refTxt}` : ""}`;
     const commitTransfer = () => {
-      const entry = simpleEntry(tf.date, label, isDepot ? "512" : "530", isDepot ? "530" : "512", amount);
+      const entry = simpleEntry(tf.date, label, isDepot ? CPT_BANQUE : CPT_CAISSE, isDepot ? CPT_CAISSE : CPT_BANQUE, amount);
       entry.reconciled = false;
       entry.transfer = isDepot ? "depot" : "retrait";
       if (refTxt) entry.ref = refTxt;
@@ -239,8 +244,8 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
 
       <div className="flex gap-1 mb-6 overflow-x-auto">
         {[
-          ["caisse", "Caisse (530)"],
-          ["banque", "Banque (512)"],
+          ["caisse", `Caisse (${CPT_CAISSE})`],
+          ["banque", `Banque (${CPT_BANQUE})`],
           ["transfert", "Dépôt / Retrait"],
           ["cheques", "Chèques"],
           ["performance", "Performance des dépenses"],
@@ -278,14 +283,14 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
       {tab === "transfert" && (
         <div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
-            <Card label="Solde caisse (530)" value={soldeCaisse} accent={soldeCaisse >= 0 ? "#0F6B5C" : "#A6432F"} />
-            <Card label="Solde banque (512)" value={soldeBanque} accent={soldeBanque >= 0 ? "#0F6B5C" : "#A6432F"} />
+            <Card label={`Solde caisse (${CPT_CAISSE})`} value={soldeCaisse} accent={soldeCaisse >= 0 ? "#0F6B5C" : "#A6432F"} />
+            <Card label={`Solde banque (${CPT_BANQUE})`} value={soldeBanque} accent={soldeBanque >= 0 ? "#0F6B5C" : "#A6432F"} />
           </div>
 
           <div className="bg-white rounded-lg p-6 mb-6" style={{ border: "1px solid #E4DFD1" }}>
             <div className="display text-lg mb-1" style={{ color: "#152238" }}>Dépôt en banque / Retrait</div>
             <p className="text-xs mb-4" style={{ color: "#7A7460" }}>
-              Mouvement d'argent entre la caisse et la banque. Les comptes sont fixés automatiquement : un dépôt débite la banque (512) et crédite la caisse (530) ; un retrait fait l'inverse. Ce n'est ni une recette ni une dépense.
+              Mouvement d'argent entre la caisse et la banque. Les comptes sont fixés automatiquement : un dépôt débite la banque ({CPT_BANQUE}) et crédite la caisse ({CPT_CAISSE}) ; un retrait fait l'inverse. Ce n'est ni une recette ni une dépense.
             </p>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 items-end">
               <div>
@@ -568,10 +573,10 @@ function CaisseBanqueModule({ cheques, setCheques, invoices, setInvoices, purcha
         const byCategory = {};
         let totalAllExpenses = 0;
         entries.forEach((e) => {
-          const cashLine = e.lines.find((l) => l.account === "530" || l.account === "512");
+          const cashLine = e.lines.find((l) => l.account === CPT_CAISSE || l.account === CPT_BANQUE);
           if (!cashLine || !(cashLine.credit > 0)) return;
           (e.lines || []).forEach((l) => {
-            if (l.account === "530" || l.account === "512") return;
+            if (l.account === CPT_CAISSE || l.account === CPT_BANQUE) return;
             if (!(l.debit > 0)) return;
             const key = l.account;
             if (!byCategory[key]) byCategory[key] = { code: key, name: accountName(key), totalAll: 0, totalMonth: 0 };

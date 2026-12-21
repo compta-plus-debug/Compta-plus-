@@ -2,7 +2,7 @@
 // @module Sante
 // @depends EC_CSS, Plus, StatsBloc, cpLoadChunk, ecBorder, ecBtn, ecBtnGold, ecDateFr, ecInput, ecPastille
 //   ecTelecharger, fmt, isFutureDate, isLocked, statMois, statSomme, todayStr, uid, useBrouillon
-//   useState
+//   useState, compteOperation
 // @exports SanteModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Bloc Santé : cabinets et cliniques, pharmacies, laboratoires et imagerie, hôpitaux.
@@ -25,6 +25,9 @@ const SA_VOCAB = {
   hopital: { etab: "Hôpital", Patient: "Patient", Patients: "Patients", patient: "patient", Actes: "Actes et services", Acte: "Acte", Praticien: "Médecin", Praticiens: "Médecins", praticien: "médecin", Factures: "Facturation", Facture: "Facture", catDef: "consultation", slug: "hopital" },
 };
 const SA_CATS = [["consultation", "Consultation ou soin", "7065"], ["examen", "Examen (laboratoire, imagerie)", "7066"], ["sejour", "Séjour (hospitalisation)", "7067"], ["produit", "Produit (médicament, matériel)", "707"]];
+// Compte de produit par catégorie, résolu au moment de l'usage (le plan actif peut changer).
+const SA_CLE_CAT = { consultation: ["actes_medicaux"], examen: ["examens_laboratoire"], sejour: ["hospitalisation"], produit: ["ventes_marchandises", "A_haiti"] };
+const saCompteCat = (cat) => { const [cle, variante] = SA_CLE_CAT[cat] || SA_CLE_CAT.consultation; return compteOperation(cle, variante); };
 const SA_COMPTES = {
   "4112": { name: "Clients — patients (part du patient)", type: "Actif" },
   "4113": { name: "Assureurs et organismes payeurs (tiers payant)", type: "Actif" },
@@ -112,7 +115,7 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
   const nomPatient = (id) => (patients.find((x) => x.id === id) || {}).name || "—";
   const nomAssureur = (id) => (insurers.find((x) => x.id === id) || {}).name || "—";
   const nomPrat = (id) => (practs.find((x) => x.id === id) || {}).name || "—";
-  const compteMode = (m) => (m === "banque" ? "512" : "530");
+  const compteMode = (m) => (m === "banque" ? compteOperation("banque") : compteOperation("caisse"));
   const maj = (id, fn) => setSante((prev) => (prev || []).map((r) => (r.id === id ? fn(r) : r)));
   const ecrire = (date, label, lines, dossierId) => {
     const e = { id: uid(), date, createdAt: new Date().toISOString(), label, lines: lines.filter((l) => l.debit > 0 || l.credit > 0), kind: "sante", dossierId };
@@ -253,7 +256,7 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     const qty = Number(nf.qty);
     if (!a) { showToast("Choisissez un élément du catalogue."); return; }
     if (!(qty > 0)) { showToast("Indiquez une quantité supérieure à zéro."); return; }
-    setLignes((prev) => [...prev, { id: saId(), actId: a.id, label: a.label, qty, unit: a.price, cat: a.cat, account: (SA_CATS.find((c) => c[0] === a.cat) || SA_CATS[0])[2], productId: a.productId || "" }]);
+    setLignes((prev) => [...prev, { id: saId(), actId: a.id, label: a.label, qty, unit: a.price, cat: a.cat, account: saCompteCat(a.cat), productId: a.productId || "" }]);
     setNf({ ...nf, actId: "", qty: "1" });
   };
   const emettre = (draft) => {
@@ -275,21 +278,21 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     }
     const parCompte = {};
     d.lines.forEach((l) => { parCompte[l.account] = saR2((parCompte[l.account] || 0) + l.qty * l.unit); });
-    const comptes = ["4112", "4113", ...Object.keys(parCompte)];
+    const comptes = [compteOperation("clients_patients"), compteOperation("assureurs_clients", "haiti"), ...Object.keys(parCompte)];
     const prat = practs.find((x) => x.id === d.practitionerId);
     const baseHono = saR2(d.lines.filter((l) => l.cat !== "produit").reduce((s, l) => s + l.qty * l.unit, 0));
     const honoraires = prat && prat.share > 0 ? saR2(baseHono * prat.share / 100) : 0;
-    if (honoraires > 0) comptes.push("6221", "4678");
+    if (honoraires > 0) comptes.push(compteOperation("honoraires_retrocedes"), compteOperation("honoraires_a_reverser"));
     saAjouterComptes(accounts, setAccounts, comptes);
     const id = saId();
     const number = numeroFacture(d.date);
     const lignesEcr = [];
-    if (patientAmount > 0) lignesEcr.push({ account: "4112", debit: patientAmount, credit: 0 });
-    if (insurerAmount > 0) lignesEcr.push({ account: "4113", debit: insurerAmount, credit: 0 });
+    if (patientAmount > 0) lignesEcr.push({ account: compteOperation("clients_patients"), debit: patientAmount, credit: 0 });
+    if (insurerAmount > 0) lignesEcr.push({ account: compteOperation("assureurs_clients", "haiti"), debit: insurerAmount, credit: 0 });
     Object.keys(parCompte).sort().forEach((k) => lignesEcr.push({ account: k, debit: 0, credit: parCompte[k] }));
     const e = ecrire(d.date, V.Facture + " " + number + " — " + nomPatient(d.patientId), lignesEcr, id);
     let honoEntry = null;
-    if (honoraires > 0) honoEntry = ecrire(d.date, "Honoraires " + number + " — " + prat.name, [{ account: "6221", debit: honoraires, credit: 0 }, { account: "4678", debit: 0, credit: honoraires }], id);
+    if (honoraires > 0) honoEntry = ecrire(d.date, "Honoraires " + number + " — " + prat.name, [{ account: compteOperation("honoraires_retrocedes"), debit: honoraires, credit: 0 }, { account: compteOperation("honoraires_a_reverser"), debit: 0, credit: honoraires }], id);
     // pharmacie : sortie de stock
     let cogsEntry = null, cogs = 0;
     if (stockLignes.length) {
@@ -298,8 +301,8 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
       setProducts((prev) => prev.map((p) => { const l = stockLignes.find((x) => String(x.productId) === String(p.id)); return l ? { ...p, stock: (Number(p.stock) || 0) - l.qty } : p; }));
       setMovements((prev) => [...prev, ...nouveaux]);
       if (stockActif && cogs > 0) {
-        saAjouterComptes(accounts, setAccounts, ["6037", "370"]);
-        cogsEntry = ecrire(d.date, V.Facture + " " + number + " — coût des marchandises", [{ account: "6037", debit: cogs, credit: 0 }, { account: "370", debit: 0, credit: cogs }], id);
+        saAjouterComptes(accounts, setAccounts, [compteOperation("cout_marchandises_vendues"), compteOperation("stock_marchandises", "A")]);
+        cogsEntry = ecrire(d.date, V.Facture + " " + number + " — coût des marchandises", [{ account: compteOperation("cout_marchandises_vendues"), debit: cogs, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: cogs }], id);
       }
     }
     const inv = { type: "invoice", id, number, date: d.date, patientId: d.patientId, practitionerId: d.practitionerId || "", insurerId: d.insurerId || "", insurerPct: d.insurerId ? Number(d.pct) || 0 : 0, lines: d.lines, total, insurerAmount, patientAmount, honoraires, entryId: e.id, honoEntryId: honoEntry ? honoEntry.id : "", cogsEntryId: cogsEntry ? cogsEntry.id : "", stockOut: stockLignes.length > 0, status: "emise", payments: [], claims: [], adjusts: [], createdAt: new Date().toISOString(), by: currentUserEmail || "", ...(d.stayId ? { stayId: d.stayId } : {}) };
@@ -336,8 +339,8 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     if (!(amount > 0)) { showToast("Indiquez un montant supérieur à zéro."); return; }
     if (amount > s.restePatient + 0.004) { showToast("Le montant dépasse ce que le " + V.patient + " doit encore (" + fmt(s.restePatient) + ")."); return; }
     if (!verifDate(pp.date, "enregistrer cet encaissement")) return;
-    saAjouterComptes(accounts, setAccounts, ["4112", compteMode(pp.mode)]);
-    const e = ecrire(pp.date, "Encaissement " + inv.number + " — " + nomPatient(inv.patientId), [{ account: compteMode(pp.mode), debit: amount, credit: 0 }, { account: "4112", debit: 0, credit: amount }], inv.id);
+    saAjouterComptes(accounts, setAccounts, [compteOperation("clients_patients"), compteMode(pp.mode)]);
+    const e = ecrire(pp.date, "Encaissement " + inv.number + " — " + nomPatient(inv.patientId), [{ account: compteMode(pp.mode), debit: amount, credit: 0 }, { account: compteOperation("clients_patients"), debit: 0, credit: amount }], inv.id);
     maj(inv.id, (r) => ({ ...r, payments: [...(r.payments || []), { id: saId(), date: pp.date, amount, mode: pp.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
     setPp({ ...pp, amount: "" }); showToast("Encaissement enregistré : " + fmt(amount) + "."); logAudit("Santé", "Encaissement", inv.number + " — " + fmt(amount));
   };
@@ -355,8 +358,8 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     if (!(amount > 0)) { showToast("Indiquez un montant supérieur à zéro."); return; }
     if (amount > s.resteAssureur + 0.004) { showToast("Le montant dépasse ce que l'assureur doit encore (" + fmt(s.resteAssureur) + ")."); return; }
     if (!verifDate(pc.date, "enregistrer ce remboursement")) return;
-    saAjouterComptes(accounts, setAccounts, ["4113", "512"]);
-    const e = ecrire(pc.date, "Remboursement assureur " + inv.number + " — " + nomAssureur(inv.insurerId), [{ account: "512", debit: amount, credit: 0 }, { account: "4113", debit: 0, credit: amount }], inv.id);
+    saAjouterComptes(accounts, setAccounts, [compteOperation("assureurs_clients", "haiti"), compteOperation("banque")]);
+    const e = ecrire(pc.date, "Remboursement assureur " + inv.number + " — " + nomAssureur(inv.insurerId), [{ account: compteOperation("banque"), debit: amount, credit: 0 }, { account: compteOperation("assureurs_clients", "haiti"), debit: 0, credit: amount }], inv.id);
     maj(inv.id, (r) => ({ ...r, claims: [...(r.claims || []), { id: saId(), date: pc.date, amount, entryId: e.id, status: "valide", by: currentUserEmail || "" }] }));
     setPc({ ...pc, amount: "" }); showToast("Remboursement enregistré : " + fmt(amount) + "."); logAudit("Santé", "Remboursement assureur", inv.number + " — " + fmt(amount));
   };
@@ -376,8 +379,8 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     if (amount > s.resteAssureur + 0.004) { showToast("Le montant dépasse ce que l'assureur doit encore (" + fmt(s.resteAssureur) + ")."); return; }
     if (motif.length < 3) { showToast("Indiquez le motif du rejet."); return; }
     if (!verifDate(today, "constater ce rejet")) return;
-    saAjouterComptes(accounts, setAccounts, kind2 === "rejet" ? ["659", "4113"] : ["4112", "4113"]);
-    const e = ecrire(today, (kind2 === "rejet" ? "Rejet assureur (perte) " : "Part rejetée reportée sur le patient ") + inv.number + " — " + motif, kind2 === "rejet" ? [{ account: "659", debit: amount, credit: 0 }, { account: "4113", debit: 0, credit: amount }] : [{ account: "4112", debit: amount, credit: 0 }, { account: "4113", debit: 0, credit: amount }], inv.id);
+    saAjouterComptes(accounts, setAccounts, kind2 === "rejet" ? [compteOperation("rejets_assureurs"), compteOperation("assureurs_clients", "haiti")] : [compteOperation("clients_patients"), compteOperation("assureurs_clients", "haiti")]);
+    const e = ecrire(today, (kind2 === "rejet" ? "Rejet assureur (perte) " : "Part rejetée reportée sur le patient ") + inv.number + " — " + motif, kind2 === "rejet" ? [{ account: compteOperation("rejets_assureurs"), debit: amount, credit: 0 }, { account: compteOperation("assureurs_clients", "haiti"), debit: 0, credit: amount }] : [{ account: compteOperation("clients_patients"), debit: amount, credit: 0 }, { account: compteOperation("assureurs_clients", "haiti"), debit: 0, credit: amount }], inv.id);
     maj(inv.id, (r) => ({ ...r, adjusts: [...(r.adjusts || []), { id: saId(), kind: kind2, amount, motif, date: today, entryId: e.id, by: currentUserEmail || "" }] }));
     setAj({ amount: "", motif: "" }); showToast(kind2 === "rejet" ? "Rejet constaté (perte)." : "Part reportée sur le " + V.patient + ".");
   };
@@ -557,8 +560,8 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     if (!(amount > 0)) { showToast("Indiquez un montant supérieur à zéro."); return; }
     if (amount > du + 0.004) { showToast("Le montant dépasse les honoraires à reverser (" + fmt(du) + ")."); return; }
     if (!verifDate(fh.date, "enregistrer ce paiement")) return;
-    saAjouterComptes(accounts, setAccounts, ["4678", compteMode(fh.mode)]);
-    const e = ecrire(fh.date, "Honoraires versés — " + pr.name, [{ account: "4678", debit: amount, credit: 0 }, { account: compteMode(fh.mode), debit: 0, credit: amount }], pr.id);
+    saAjouterComptes(accounts, setAccounts, [compteOperation("honoraires_a_reverser"), compteMode(fh.mode)]);
+    const e = ecrire(fh.date, "Honoraires versés — " + pr.name, [{ account: compteOperation("honoraires_a_reverser"), debit: amount, credit: 0 }, { account: compteMode(fh.mode), debit: 0, credit: amount }], pr.id);
     setSante((prev) => [...(prev || []), { type: "payout", id: saId(), practitionerId: pr.id, amount, date: fh.date, mode: fh.mode, entryId: e.id, status: "valide", by: currentUserEmail || "" }]);
     setFh({ ...fh, amount: "" }); showToast("Paiement enregistré : " + fmt(amount) + ".");
   };
@@ -622,7 +625,7 @@ function SanteModule({ sante: santeTout, setSante: setSanteBrut, entries, setEnt
     const p = patients.find((x) => x.id === st.patientId) || {};
     const ins = insurers.find((x) => x.id === p.insurerId);
     const draft = { patientId: st.patientId, practitionerId: "", date: sortie, insurerId: ins ? ins.id : "", pct: ins ? ins.defaultPct : 0, stayId: st.id,
-      lines: [{ id: saId(), actId: "", label: "Séjour " + st.service + " (" + jours + " jour" + (jours > 1 ? "s" : "") + ")", qty: jours, unit: st.rate, cat: "sejour", account: "7067", productId: "" }] };
+      lines: [{ id: saId(), actId: "", label: "Séjour " + st.service + " (" + jours + " jour" + (jours > 1 ? "s" : "") + ")", qty: jours, unit: st.rate, cat: "sejour", account: compteOperation("hospitalisation"), productId: "" }] };
     const idF = emettre(draft);
     if (idF) maj(st.id, (r) => ({ ...r, dischargeDate: sortie, invoiceId: idF }));
   };

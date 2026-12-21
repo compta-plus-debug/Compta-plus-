@@ -1,8 +1,12 @@
 // ═══ MODULE ═══
 // @module Administration stock et sauvegardes
-// @depends APP_VERSION, RotateCcw, computeBalances, fmt, isFutureDate, isLocked, todayStr, uid, useEffect
+// @depends codeAffiche, soldeStock, APP_VERSION, RotateCcw, computeBalances, fmt, isFutureDate, isLocked, todayStr, uid, useEffect
+//   PCN_DISPONIBLE
 //   useState
-// @exports BK_LABELS, PartialResetPanel, PricePolicyPanel, RestorePreviewModal, bkBalance, bkBuildFile, bkDiff, bkDownload
+//   DEFAULT_ACCOUNTS, PLAN_COMPTABLE_PCN, compteOperation, setPlanComptableCourant
+//   compteOperation
+//   compteOperation
+// @exports BK_LABELS, PartialResetPanel, PlanComptablePanel, PricePolicyPanel, RestorePreviewModal, bkBalance, bkBuildFile, bkDiff, bkDownload
 //   bkVerify, rpSave
 // ═══ FIN DE L'EN-TÊTE ═══
 // ── Politique de prix (optionnelle, désactivée par défaut) ─────────────────
@@ -60,6 +64,45 @@ function PricePolicyPanel({ settings, setSettings, isPrimaryAdmin, showToast, lo
 }
 
 // ── Changement de méthode de stock avec écriture de régularisation ─────────
+// Plan comptable de l'entreprise : choisi une fois, verrouillé dès la première écriture.
+// Les entreprises existantes restent sur le plan actuel. Le changement n'est proposé que lorsque PCN_DISPONIBLE est vrai.
+function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, showToast, logAudit, setAccounts, products, setProducts }) {
+  const current = settings.planComptable === "pcn" && PCN_DISPONIBLE ? "pcn" : "actuel";
+  const nbEcritures = (entries || []).filter((e) => e && !e.deleted).length;
+  const verrouille = nbEcritures > 0;
+  const nom = (p) => (p === "pcn" ? "Plan comptable national (PCN)" : "Plan actuel de Compta+");
+  const changer = (cible) => {
+    if (!isPrimaryAdmin) { showToast("Seul l'administrateur principal peut changer le plan comptable."); return; }
+    if (verrouille) { showToast("Le plan comptable est verrouillé : des écritures existent déjà pour cette entreprise."); return; }
+    if (!window.confirm(`Passer au « ${nom(cible)} » ? Ce choix ne pourra plus être modifié après la première écriture.`)) return;
+    if (cible === "pcn") {
+      // Charge le plan PCN (comptes postables) ; garde les comptes personnalisés ; réaffecte les produits.
+      setPlanComptableCourant("pcn");
+      const chart = PLAN_COMPTABLE_PCN.filter((c) => c.postable).map((c) => ({ code: c.code, name: c.name, type: c.type }));
+      if (setAccounts) setAccounts((prev) => [...chart, ...prev.filter((a) => !DEFAULT_ACCOUNTS.some((d) => d.code === a.code) && !chart.some((c) => c.code === a.code))]);
+      if (setProducts) setProducts((prev) => prev.map((p) => p.type === "service" ? { ...p, account: compteOperation("prestations_services") } : p.type === "marchandise" ? { ...p, account: compteOperation("ventes_marchandises", p.provenance === "importe" ? "B_haiti" : "A_haiti") } : p));
+    }
+    setSettings({ ...settings, planComptable: cible });
+    logAudit("Administration", "Choix du plan comptable", `${nom(current)} → ${nom(cible)}`);
+    showToast(`Plan comptable : ${nom(cible)}.`);
+  };
+  return (
+    <div className="bg-white rounded-lg p-6" style={{ border: "1px solid #E4DFD1" }}>
+      <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Plan comptable de l'entreprise</div>
+      <p className="text-xs mb-3" style={{ color: "#8A8370" }}>
+        Le plan est choisi une fois pour l'entreprise et reste le même pour toutes ses écritures. Il est verrouillé dès la première écriture.
+        Les entreprises existantes restent sur le plan actuel.
+      </p>
+      <div className="text-xs mb-2" style={{ color: "#152238" }}>Plan en vigueur : <b>{nom(current)}</b></div>
+      {verrouille && <div className="text-xs mb-2" style={{ color: "#8A8370" }}>Verrouillé : {nbEcritures} écriture(s) enregistrée(s).</div>}
+      {!PCN_DISPONIBLE && <div className="text-xs" style={{ color: "#8A8370" }}>Plan comptable national (PCN) : en préparation, pas encore disponible pour les nouvelles écritures.</div>}
+      {PCN_DISPONIBLE && !verrouille && current !== "pcn" && (
+        <button onClick={() => changer("pcn")} className="mt-2 text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#fff" }}>Choisir le PCN</button>
+      )}
+    </div>
+  );
+}
+
 function StockMethodPanel({ settings, setSettings, accounts, entries, setEntries, products, isPrimaryAdmin, showToast, logAudit }) {
   const current = settings.stockValuationMethod === "actif" ? "actif" : "charge";
   const target = current === "actif" ? "charge" : "actif";
@@ -70,8 +113,8 @@ function StockMethodPanel({ settings, setSettings, accounts, entries, setEntries
   const round2 = (n) => Math.round(n * 100) / 100;
 
   const balances = computeBalances(accounts, entries);
-  const bal370 = round2(balances["370"] || 0);
-  const bal39 = round2(balances["39"] || 0);
+  const bal370 = round2(soldeStock(balances));
+  const bal39 = round2(balances[compteOperation("depreciation_stocks")] || 0);
   const goods = products.filter((p) => p.type === "marchandise");
   const stockOnHand = round2(goods.reduce((t, p) => t + (Number(p.stock) || 0) * (Number(p.costPrice) || 0), 0));
   const noCost = goods.filter((p) => (Number(p.stock) || 0) > 0 && !(Number(p.costPrice) > 0));
@@ -80,12 +123,12 @@ function StockMethodPanel({ settings, setSettings, accounts, entries, setEntries
   const lines = [];
   if (target === "actif") {
     const adj = round2(stockOnHand - bal370); // amener le compte 370 à la valeur réelle du stock en rayon
-    if (adj > 0) lines.push({ account: "370", debit: adj, credit: 0 }, { account: "607", debit: 0, credit: adj });
-    if (adj < 0) lines.push({ account: "607", debit: -adj, credit: 0 }, { account: "370", debit: 0, credit: -adj });
+    if (adj > 0) lines.push({ account: compteOperation("stock_marchandises", "A"), debit: adj, credit: 0 }, { account: compteOperation("achats_marchandises", "A"), debit: 0, credit: adj });
+    if (adj < 0) lines.push({ account: compteOperation("achats_marchandises", "A"), debit: -adj, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: -adj });
   } else {
-    if (bal370 > 0) lines.push({ account: "607", debit: bal370, credit: 0 }, { account: "370", debit: 0, credit: bal370 }); // passer le stock en charge
-    if (bal370 < 0) lines.push({ account: "370", debit: -bal370, credit: 0 }, { account: "607", debit: 0, credit: -bal370 });
-    if (bal39 < 0) lines.push({ account: "39", debit: -bal39, credit: 0 }, { account: "7817", debit: 0, credit: -bal39 }); // reprise des dépréciations
+    if (bal370 > 0) lines.push({ account: compteOperation("achats_marchandises", "A"), debit: bal370, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: bal370 }); // passer le stock en charge
+    if (bal370 < 0) lines.push({ account: compteOperation("stock_marchandises", "A"), debit: -bal370, credit: 0 }, { account: compteOperation("achats_marchandises", "A"), debit: 0, credit: -bal370 });
+    if (bal39 < 0) lines.push({ account: compteOperation("depreciation_stocks"), debit: -bal39, credit: 0 }, { account: compteOperation("reprises_stocks"), debit: 0, credit: -bal39 }); // reprise des dépréciations
   }
   const missing = [...new Set(lines.map((l) => l.account))].filter((c) => !hasAcc(c));
   const accName = (c) => accounts.find((a) => a.code === c)?.name || c;
@@ -134,13 +177,13 @@ function StockMethodPanel({ settings, setSettings, accounts, entries, setEntries
           <div className="text-sm font-medium mb-2" style={{ color: "#152238" }}>Passage à « {label(target)} » — écriture de régularisation</div>
           <p className="text-xs mb-3" style={{ color: "#7A7460" }}>
             {target === "actif"
-              ? "Les achats passés ont déjà été comptés en charge (607). Pour que le stock en rayon apparaisse au bilan, une écriture fait entrer sa valeur dans le compte 370 en diminuant les charges. Sans elle, le stock serait négatif après les premières ventes."
-              : "Le stock inscrit au bilan (370) est passé en charge d'un seul coup, et les dépréciations existantes sont reprises. Ensuite, chaque achat sera directement une charge."}
+              ? `Les achats passés ont déjà été comptés en charge (${codeAffiche("607")}). Pour que le stock en rayon apparaisse au bilan, une écriture fait entrer sa valeur dans le compte ${codeAffiche("370")} en diminuant les charges. Sans elle, le stock serait négatif après les premières ventes.`
+              : `Le stock inscrit au bilan (${codeAffiche("370")}) est passé en charge d'un seul coup, et les dépréciations existantes sont reprises. Ensuite, chaque achat sera directement une charge.`}
             {" "}Les ventes déjà enregistrées ne sont pas recalculées. Idéalement, changez de méthode en début d'exercice.
           </p>
           <div className="grid grid-cols-2 gap-3 mb-3 text-xs">
             <div><div style={{ color: "#8A8370" }}>Valeur du stock en rayon (quantités × coût)</div><div className="tabular text-sm font-medium" style={{ color: "#152238" }}>{fmt(stockOnHand)}</div></div>
-            <div><div style={{ color: "#8A8370" }}>Solde actuel du compte 370</div><div className="tabular text-sm font-medium" style={{ color: "#152238" }}>{fmt(bal370)}</div></div>
+            <div><div style={{ color: "#8A8370" }}>Solde actuel du compte {codeAffiche("370")}</div><div className="tabular text-sm font-medium" style={{ color: "#152238" }}>{fmt(bal370)}</div></div>
           </div>
           {target === "actif" && noCost.length > 0 && (
             <div className="text-xs p-2 rounded mb-3" style={{ background: "#FBF1DC", color: "#7A5B10" }}>

@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Calculs comptables
-// @depends uid
-// @exports balanceDue, computeBalances, computeKpis, monthLabel, periodLabel, resizeImage, simpleEntry
+// @depends soldeStock, uid, fmt
+// @exports balanceDue, computeBalances, computeKpis, confirmerSortieSoldeNegatif, monthLabel, periodLabel, resizeImage, simpleEntry
 //   stockReconcile, unwrapVersioned
 // ═══ FIN DE L'EN-TÊTE ═══
 const monthLabel = (d) => {
@@ -78,7 +78,7 @@ const simpleEntry = (date, label, debitAccount, creditAccount, amount) => ({
 function stockReconcile(products, accounts, entries, settings) {
   if (!settings || settings.stockValuationMethod !== "actif") return null;
   const r2 = (n) => Math.round(n * 100) / 100;
-  const bal370 = r2(computeBalances(accounts || [], entries || [])["370"] || 0);
+  const bal370 = r2(soldeStock(computeBalances(accounts || [], entries || [])));
   const stockValue = r2((products || []).filter((p) => p.type === "marchandise").reduce((t, p) => t + (Number(p.stock) || 0) * (Number(p.costPrice) || 0), 0));
   const gap = r2(stockValue - bal370);
   const tol = Math.max(1, Math.abs(bal370) * 0.002);
@@ -95,6 +95,15 @@ function computeBalances(accounts, entries) {
   return b;
 }
 
+// v413 — Avertissement avant une sortie de banque ou de caisse qui rendrait le compte négatif.
+// Retourne true si la sortie peut se faire (solde suffisant, ou l'utilisateur confirme).
+function confirmerSortieSoldeNegatif(accounts, entries, code, montant, libelle) {
+  if (!code) return true;
+  const solde = (computeBalances(accounts || [], entries || [])[code] || 0) - Number(montant || 0);
+  if (solde >= -0.004) return true;
+  return window.confirm(`Cette sortie ramène ${libelle} à un solde négatif de ${fmt(solde)}. Continuer quand même ?`);
+}
+
 function computeKpis(accounts, balances) {
   const sumType = (type, sign = 1) =>
     accounts
@@ -102,7 +111,11 @@ function computeKpis(accounts, balances) {
       .reduce((s, a) => s + sign * (balances[a.code] || 0), 0);
   const produits = sumType("Produit", -1);
   const charges = sumType("Charge", 1);
-  const tresorerie = (balances["512"] || 0) + (balances["530"] || 0);
+  // Le plan est reconnu sur les comptes de l'entreprise (la vue Groupe en calcule plusieurs).
+  const pcn = accounts.some((a) => a.code === "1111");
+  const tresorerie = pcn
+    ? accounts.filter((a) => a.type === "Actif" && (/^1[01]\d/.test(a.code) || a.code === "132")).reduce((s, a) => s + (balances[a.code] || 0), 0)
+    : Object.keys(balances).filter((c) => String(c).startsWith("5")).reduce((s, c) => s + (balances[c] || 0), 0); // plan actuel : classe 5 entière (caisse, banques, compte en dollars, chèques), comme le tableau des flux
   return {
     produits,
     charges,

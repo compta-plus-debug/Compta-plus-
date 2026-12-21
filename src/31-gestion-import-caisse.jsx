@@ -1,6 +1,7 @@
 // ═══ MODULE ═══
 // @module Gestion import caisse
 // @depends Receipt, normalizeClientName
+//   cleTaxeCollectee, compteOperation
 // @exports posBuildImport, posParseReceipts, posPayAccountFor
 // ═══ FIN DE L'EN-TÊTE ═══
 // ---------------------------------------------------------------- Phase 3 : avoirs / retours
@@ -200,11 +201,12 @@ function posParseReceipts(text) {
   const b = posParseChat(src);
   return { tickets: [...a, ...b] };
 }
+// Comptes résolus par clé logique : le code dépend du plan de l'entreprise (actuel ou PCN).
 function posPayAccountFor(mode) {
   const m = posNoAccent(mode).toLowerCase();
-  if (/moncash|natcash|card|carte|banque|bank|virement|transfer|cheque|check|wire|zelle/.test(m)) return "512";
-  if (/cred|a terme|terme|dette/.test(m)) return "411";
-  return "530";
+  if (/moncash|natcash|card|carte|banque|bank|virement|transfer|cheque|check|wire|zelle/.test(m)) return compteOperation("banque");
+  if (/cred|a terme|terme|dette/.test(m)) return compteOperation("clients", "haiti");
+  return compteOperation("caisse");
 }
 // Écritures + factures importées. Un ticket déjà importé (écriture active de même numéro) est ignoré.
 function posBuildImport(tickets, ctx) {
@@ -225,6 +227,8 @@ function posBuildImport(tickets, ctx) {
     const discount = t.discount > 0 && t.net != null ? t.discount : 0;
     const total = discount > 0 ? posRound(t.net) : gross;
     const payAcc = (opts.payMap && opts.payMap[t.payMode]) || posPayAccountFor(t.payMode);
+    const cptClients = compteOperation("clients", "haiti");
+    const cptBanque = compteOperation("banque");
     const tax = rate > 0 ? posRound(total - total / (1 + rate / 100)) : 0;
     const ht = posRound(total - tax);
     const invId = mkId();
@@ -234,16 +238,16 @@ function posBuildImport(tickets, ctx) {
       importRef: t.number, importBatch: batchId, source: "import-pos",
       lines: [
         { account: payAcc, debit: total, credit: 0 },
-        { account: opts.revenueAccount || "707", debit: 0, credit: ht },
-        ...(tax > 0 ? [{ account: (settings && settings.taxAccount) || "405", debit: 0, credit: tax }] : []),
+        { account: opts.revenueAccount || compteOperation("ventes_marchandises", "haiti"), debit: 0, credit: ht },
+        ...(tax > 0 ? [{ account: cleTaxeCollectee(), debit: 0, credit: tax }] : []),
       ],
     });
     out.invoices.push({
       id: invId, number: t.number, date: t.date, client: t.customer || "Client comptant", lines: [],
       globalDiscountPct: 0, globalDiscountAmtInput: discount, globalDiscountAmount: discount, fees: [],
       totalHT: ht, totalTax: tax, taxLabel: tax > 0 ? `Taxe incluse ${rate}%` : "", total,
-      paymentMode: payAcc === "411" ? "credit" : payAcc === "512" ? "banque" : "caisse",
-      status: payAcc === "411" ? "impayée" : "payée",
+      paymentMode: payAcc === cptClients ? "credit" : payAcc === cptBanque ? "banque" : "caisse",
+      status: payAcc === cptClients ? "impayée" : "payée",
       importedFrom: "pos", importBatch: batchId, importRef: t.number,
       posLines: t.lines.map((l) => ({ name: l.name, qty: l.qty, price: l.price, amount: l.amount })),
       cashier: t.cashier || "", time: t.time || "",
