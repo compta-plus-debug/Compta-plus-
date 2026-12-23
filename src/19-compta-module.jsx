@@ -154,7 +154,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     && Math.abs(sumDebit(e) - (Number(inv.total) || 0)) <= 0.05);
   const rattacherEcriture = (inv) => {
     if (role !== "Administrateur") { showToast("Seul un administrateur peut rattacher une écriture à une facture."); return; }
-    const e = entries.find((x) => x.id === attachEntryId);
+    const e = entries.find((x) => String(x.id) === String(attachEntryId));
     if (!e) { showToast("Choisissez d'abord l'écriture à rattacher."); return; }
     if (Math.abs(sumDebit(e) - (Number(inv.total) || 0)) > 0.05) { showToast("Le montant de l'écriture ne correspond pas au total de la facture. Rien n'a été rattaché."); return; }
     if (!window.confirm(`Rattacher l'écriture « ${e.label} » du ${e.date} (${fmt(sumDebit(e))}) à la facture ${inv.number} (${inv.client}) ? L'écriture n'est pas modifiée ; le lien est enregistré dans la facture.`)) return;
@@ -782,32 +782,32 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
                 {duplicateSaleGroups.map(([invId, list]) => (
                   <div key={invId} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2 rounded bg-white" style={{ border: "1px solid #EEE9DA" }}>
                     <span>« {list[0].label} » enregistrée {list.length} fois dans le journal.</span>
-                    {role === "Administrateur" && <button onClick={() => fixDuplicateGroup(list)} className="underline text-left sm:shrink-0" style={{ color: "#A6432F" }}>Corriger (contrepasser le doublon)</button>}
+                    {role === "Administrateur" && <button onClick={() => fixDuplicateGroup(list)} className="underline text-left" style={{ color: "#A6432F" }}>Corriger (contrepasser le doublon)</button>}
                   </div>
                 ))}
                 {orphanSaleEntries.map((e) => (
                   <div key={e.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2 rounded bg-white" style={{ border: "1px solid #EEE9DA" }}>
                     <span>« {e.label} » présente dans le journal, absente de Facturation.</span>
-                    {role === "Administrateur" && <button onClick={() => rebuildInvoiceFromEntry(e)} className="underline text-left sm:shrink-0" style={{ color: "#A6432F" }}>Recréer la facture</button>}
+                    {role === "Administrateur" && <button onClick={() => rebuildInvoiceFromEntry(e)} className="underline text-left" style={{ color: "#A6432F" }}>Recréer la facture</button>}
                   </div>
                 ))}
                 {invoicesWithoutEntry.map((inv) => (
-                  <div key={inv.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2 rounded bg-white" style={{ border: "1px solid #EEE9DA" }}>
+                  <div key={inv.id} className="flex flex-col items-start gap-2 p-2 rounded bg-white min-w-0" style={{ border: "1px solid #EEE9DA" }}>
                     <span>Facture {inv.number} ({inv.client}, {fmt(inv.total)}) présente dans Facturation, sans écriture correspondante dans le journal.</span>
                     {inv.isOpeningBalance && role === "Administrateur" ? (
-                      <button onClick={() => rebuildOpeningBalanceEntry(inv)} className="underline text-left sm:shrink-0" style={{ color: "#A6432F" }}>Recréer l'écriture (solde d'ouverture)</button>
+                      <button onClick={() => rebuildOpeningBalanceEntry(inv)} className="underline text-left" style={{ color: "#A6432F" }}>Recréer l'écriture (solde d'ouverture)</button>
                     ) : (() => { const r = repairableMissing.find((x) => x.inv.id === inv.id); return r && r.res.entries && role === "Administrateur" ? (
-                      <button data-testid="repair-one-entry" onClick={() => repairMissingEntries(inv)} className="underline text-left sm:shrink-0" style={{ color: "#0F6B5C" }}>Régénérer l'écriture</button>
+                      <button data-testid="repair-one-entry" onClick={() => repairMissingEntries(inv)} className="underline text-left" style={{ color: "#0F6B5C" }}>Régénérer l'écriture</button>
                     ) : (
-                      <span className="sm:shrink-0" style={{ color: "#8A8370" }}>{r && r.res.problem ? `Vérification manuelle : ${r.res.problem}.` : "Contactez le support — nécessite une vérification manuelle."}</span>
+                      <span style={{ color: "#8A8370" }}>{r && r.res.problem ? `Vérification manuelle : ${r.res.problem}.` : "Contactez le support — nécessite une vérification manuelle."}</span>
                     ); })()}
                     {!inv.isOpeningBalance && role === "Administrateur" && (
-                      <div className="w-full sm:w-auto sm:shrink-0">
+                      <div className="w-full min-w-0">
                         {attachInvId !== inv.id ? (
                           <button data-testid="attach-open" onClick={() => { setAttachInvId(inv.id); setAttachEntryId(""); }} className="underline text-left" style={{ color: "#152238" }}>Rattacher une écriture existante</button>
                         ) : (
                           <div className="flex flex-col gap-1">
-                            <select data-testid="attach-select" value={attachEntryId} onChange={(e) => setAttachEntryId(e.target.value)} className="border rounded px-2 py-1 text-xs" style={{ borderColor: "#DDD6C4" }}>
+                            <select data-testid="attach-select" value={attachEntryId} onChange={(e) => setAttachEntryId(e.target.value)} className="border rounded px-2 py-1 text-xs w-full max-w-full" style={{ borderColor: "#DDD6C4" }}>
                               <option value="">{candidatsRattachement(inv).length ? "Choisir l'écriture…" : "Aucune écriture de même montant"}</option>
                               {candidatsRattachement(inv).map((e) => <option key={e.id} value={e.id}>{e.date} — {e.label} — {fmt(sumDebit(e))}</option>)}
                             </select>
