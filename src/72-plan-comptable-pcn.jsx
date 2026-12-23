@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Plan comptable national (PCN)
 // @depends (aucune)
-// @exports PLAN_COMPTABLE_PCN, PCN_POINTS_EN_ATTENTE, pcnCompte
+// @exports PLAN_COMPTABLE_PCN, PCN_POINTS_EN_ATTENTE, pcnCompte, PCN_CODES_COMPLEMENTAIRES, pcnEstComplementaire, PCN_AVIS_EXPERT
 
 // Plan comptable national d'Haïti : seed généré depuis la NOMENCLATURE officielle du PCN uniquement
 // (point 4 : seuls les comptes de la nomenclature sont retenus ; les comptes cités seulement dans les commentaires sont exclus). Strict : aucun code hors de cette nomenclature, sauf les
@@ -374,6 +374,9 @@ const PLAN_COMPTABLE_PCN = [
   { code: "20081", name: "Transport", type: "Actif", parent: "2008", postable: true },
   { code: "20082", name: "Commissions et courtages", type: "Actif", parent: "2008", postable: true },
   { code: "20083", name: "Assurance transport", type: "Actif", parent: "2008", postable: true },
+  { code: "20084", name: "Rémunérations des transitaires", type: "Actif", parent: "2008", postable: true },
+  { code: "20085", name: "Droit de douane", type: "Actif", parent: "2008", postable: true },
+  { code: "20086", name: "Droit consulaire", type: "Actif", parent: "2008", postable: true },
   { code: "37121", name: "Frais de prospection", type: "Actif", parent: "3712", postable: true },
   { code: "65051", name: "Sur opérations courantes", type: "Produit", parent: "6505", postable: true },
   { code: "65052", name: "Sur opérations en capital", type: "Produit", parent: "6505", postable: true },
@@ -384,7 +387,11 @@ const PLAN_COMPTABLE_PCN = [
   { code: "70253", name: "Emballages à usage mixte", type: "Charge", parent: "7025", postable: true },
   { code: "73472", name: "Amortissement – Brevets d’inventions", type: "Charge", parent: "7347", postable: true },
   { code: "75101", name: "Intérêts des emprunts et dettes", type: "Charge", parent: "7510", postable: true },
+  { code: "75102", name: "Intérêts des comptes courants", type: "Charge", parent: "7510", postable: true },
+  { code: "75103", name: "Intérêts des obligations", type: "Charge", parent: "7510", postable: true },
+  { code: "75104", name: "Intérêts des autres dettes", type: "Charge", parent: "7510", postable: true },
   { code: "75151", name: "Sur opérations courantes", type: "Charge", parent: "7515", postable: true },
+  { code: "75152", name: "Sur opérations en capital", type: "Charge", parent: "7515", postable: true },
 ];
 
 const PCN_POINTS_EN_ATTENTE = [
@@ -395,5 +402,19 @@ const PCN_POINTS_EN_ATTENTE = [
   { code: "74371", raison: "Amortissement – Achalandage : code 74371 sous 7347 dans le texte, probablement 73471 (coquille). Exclu." },
   { code: "66", raison: "Titre « 66 Revenus extraordinaires » dans la liste : le code est 68 dans le texte, 66 écarté." },
 ];
+
+
+// v430 — Subdivisions propres à Compta+ : ce ne sont pas des codes de la liste officielle ; chacune est créée
+// sous un compte parent officiel. Elles doivent être validées par l'expert-comptable de l'entreprise avant usage.
+const PCN_CODES_COMPLEMENTAIRES = [
+  "397", "407", "484", "485", "486", "487", "1313", "3413", "3601", "3602", "5003",
+  "6100", "6101", "6102", "6103", "6104", "6105", "6106", "6107", "6108", "6109", "6110",
+  "6512", "6513", "6514", "6515", "6516", "6517", "7323", "7474",
+  "7480", "7481", "7482", "7483", "7484", "7485", "7511", "7512", "7523", "7524", "7525", "7526",
+  "60021", "60022",
+];
+const pcnEstComplementaire = (code) => PCN_CODES_COMPLEMENTAIRES.includes(String(code));
+
+const PCN_AVIS_EXPERT = "Le Plan comptable national (PCN) est le référentiel applicable en Haïti aux entreprises commerciales, industrielles et agricoles. Compta+ en reprend la nomenclature officielle. Les comptes signalés « À valider » sont des subdivisions propres à Compta+, créées sous un compte parent officiel pour suivre des opérations que la nomenclature ne détaille pas ; ils ne figurent pas dans la liste officielle. Ils doivent être validés par votre expert-comptable ou comptable professionnel agréé avant leur utilisation dans vos écritures, vos états financiers et vos déclarations. Compta+ ne remplace pas l'avis d'un professionnel.";
 
 const pcnCompte = (code) => PLAN_COMPTABLE_PCN.find((c) => c.code === code) || null;

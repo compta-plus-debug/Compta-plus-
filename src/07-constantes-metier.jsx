@@ -209,6 +209,7 @@ const DEFAULT_SETTINGS = {
   taxSystem: "aucune", // "tca" | "aucune" — par défaut : aucune taxe
   taxRate: TAX_SYSTEMS.aucune.defaultRate,
   taxAccount: "445",
+  pcnAvisAccuse: null, pcnExpertNom: "", pcnValidations: {},
   planComptable: "actuel", // "actuel" (plan historique, défaut) | "pcn" (Plan comptable national, en préparation)
   taxDeductibleOnPurchases: true,
   lockDate: "", // Clôture d'exercice/période : aucune écriture datée ≤ cette date ne peut être créée, modifiée ou annulée

@@ -142,7 +142,27 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
   const orphanSaleEntries = Object.entries(saleEntriesByInvoice)
     .filter(([invId]) => !invoices.some((inv) => String(inv.id) === invId))
     .map(([, list]) => list[0]);
-  const invoicesWithoutEntry = invoices.filter((inv) => inv.status !== "annulée" && inv.status !== "don" && inv.status !== "perte" && !saleEntriesByInvoice[inv.id]);
+  // v431 : une écriture saisie à la main peut être rattachée à sa facture ; le lien est mémorisé dans la FACTURE (linkedEntryIds),
+  // jamais dans l'écriture, car une écriture scellée ne se modifie pas. Un rattachement dont l'écriture est contrepassée ne compte plus.
+  const aEcritureRattachee = (inv) => Array.isArray(inv.linkedEntryIds) && inv.linkedEntryIds.some((id) => entries.some((e) => e.id === id && !isReversalEntry(e) && !e.cancelledBy));
+  const invoicesWithoutEntry = invoices.filter((inv) => inv.status !== "annulée" && inv.status !== "don" && inv.status !== "perte" && !saleEntriesByInvoice[inv.id] && !aEcritureRattachee(inv));
+  const [attachInvId, setAttachInvId] = useState(null);
+  const [attachEntryId, setAttachEntryId] = useState("");
+  const dejaRattachees = new Set(invoices.flatMap((i) => i.linkedEntryIds || []));
+  const sumDebit = (e) => (e.lines || []).reduce((t, l) => t + (Number(l.debit) || 0), 0);
+  const candidatsRattachement = (inv) => entries.filter((e) => !e.invoiceId && !e.regeneratedFor && !isReversalEntry(e) && !e.cancelledBy && !isCogsEntry(e) && !dejaRattachees.has(e.id)
+    && Math.abs(sumDebit(e) - (Number(inv.total) || 0)) <= 0.05);
+  const rattacherEcriture = (inv) => {
+    if (role !== "Administrateur") { showToast("Seul un administrateur peut rattacher une écriture à une facture."); return; }
+    const e = entries.find((x) => x.id === attachEntryId);
+    if (!e) { showToast("Choisissez d'abord l'écriture à rattacher."); return; }
+    if (Math.abs(sumDebit(e) - (Number(inv.total) || 0)) > 0.05) { showToast("Le montant de l'écriture ne correspond pas au total de la facture. Rien n'a été rattaché."); return; }
+    if (!window.confirm(`Rattacher l'écriture « ${e.label} » du ${e.date} (${fmt(sumDebit(e))}) à la facture ${inv.number} (${inv.client}) ? L'écriture n'est pas modifiée ; le lien est enregistré dans la facture.`)) return;
+    setInvoices((prev) => (prev || []).map((i) => (i.id === inv.id ? { ...i, linkedEntryIds: [...(i.linkedEntryIds || []), e.id] } : i)));
+    setAttachInvId(null); setAttachEntryId("");
+    showToast(`Écriture rattachée à la facture ${inv.number}.`);
+    logAudit("Comptabilité", "Rattachement d'une écriture à une facture", `${inv.number} (${fmt(inv.total)}) ← ${e.label} du ${e.date}`);
+  };
   const reconciliationIssueCount = duplicateSaleGroups.length + orphanSaleEntries.length + invoicesWithoutEntry.length;
   const [showReconciliation, setShowReconciliation] = useState(false);
 
@@ -191,7 +211,12 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     if (inv.reconstructedFromJournal || lines.length === 0) return { problem: "facture sans détail des articles" };
     const total = Number(inv.total) || 0;
     if (!(total > 0)) return { problem: "montant nul" };
-    if (Array.isArray(inv.payments) && inv.payments.length > 0) return { problem: "des encaissements existent déjà" };
+    const payList = Array.isArray(inv.payments) ? inv.payments : [];
+    // v431 : des encaissements existent. Seule une vente à crédit peut être reconstituée, au débit du client pour le TOTAL
+    // (jamais de la caisse ou de la banque, sinon l'argent serait compté deux fois). Les encaissements déjà au journal ne sont
+    // pas touchés ; seuls ceux qui n'y figurent pas sont régénérés, après confirmation.
+    if (payList.length > 0 && (inv.paymentMode === "caisse" || inv.paymentMode === "banque")) return { problem: "vente réglée comptant avec des encaissements enregistrés" };
+    if (payList.some((pm) => !pm.account || pm.account === "avoir" || pm.account === compteOperation("clients_avances"))) return { problem: "encaissement par avoir ou avance à vérifier" };
     const prodById = new Map((products || []).map((p) => [String(p.id), p]));
     const byAccount = {};
     let linesHT = 0;
@@ -201,6 +226,14 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       const sub = Number(l.subtotal) || 0;
       byAccount[p.account] = (byAccount[p.account] || 0) + sub;
       linesHT += sub;
+    }
+    // v431 : si une écriture de vente de même montant (créditant les comptes produits de cette facture) existe déjà sans être rattachée,
+    // la régénérer ferait un doublon : on refuse et on invite à la rattacher.
+    const comptesProduits = new Set(Object.keys(byAccount));
+    (inv.fees || []).forEach((f) => { if (f.account) comptesProduits.add(f.account); });
+    if (entries.some((e) => !e.invoiceId && !e.regeneratedFor && !isReversalEntry(e) && !e.cancelledBy && !dejaRattachees.has(e.id)
+      && Math.abs(sumDebit(e) - total) <= 0.05 && (e.lines || []).some((l) => (Number(l.credit) || 0) > 0 && comptesProduits.has(l.account)))) {
+      return { problem: "une écriture de vente de même montant existe déjà : rattachez-la à la facture au lieu de la régénérer" };
     }
     const gDisc = Number(inv.globalDiscountAmount) || 0;
     if (gDisc > 0 && linesHT > 0) Object.keys(byAccount).forEach((acc) => { byAccount[acc] -= gDisc * (byAccount[acc] / linesHT); });
@@ -224,11 +257,23 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const diff = Math.round((dSum - cSum) * 100) / 100;
     if (diff !== 0) { const i = entry.lines.findIndex((l) => l.credit > 0); if (i >= 0) entry.lines[i] = { ...entry.lines[i], credit: Math.round((entry.lines[i].credit + diff) * 100) / 100 }; }
     const out = [entry];
+    const manquants = [];
+    payList.forEach((pm) => {
+      const amt = Number(pm.amount) || 0;
+      if (!(amt > 0)) return;
+      const dejaAuJournal = entries.some((e) => !isReversalEntry(e) && !e.cancelledBy && (e.lines || []).some((l) => l.account === pm.account && Math.abs((Number(l.debit) || 0) - amt) < 0.005)
+        && ((e.label || "").includes(inv.number || "\u0000") || e.date === pm.date));
+      if (dejaAuJournal) return;
+      manquants.push({ date: pm.date, amount: amt });
+      out.push({ id: uid(), regeneratedFor: inv.id, date: pm.date || inv.date, createdAt: nowIso, regenerated: true,
+        label: `Encaissement ${inv.number}${inv.client ? " — " + inv.client : ""}`,
+        lines: [{ account: pm.account, debit: amt, credit: 0 }, { account: payAccount, debit: 0, credit: amt }] });
+    });
     if (settings.stockValuationMethod === "actif") {
       const cogsTotal = lines.reduce((sum, l) => { const p = prodById.get(String(l.productId)); return p && p.type === "marchandise" ? sum + (Number(l.qty) || 0) * (Number(p.costPrice) || 0) : sum; }, 0);
       if (cogsTotal > 0) out.push({ id: uid(), invoiceId: inv.id, date: inv.date, createdAt: nowIso, regenerated: true, label: `Sortie de stock — Vente ${inv.number}`, kind: "cogs", lines: [{ account: compteOperation("cout_marchandises_vendues"), debit: cogsTotal, credit: 0 }, { account: compteOperation("stock_marchandises", "A"), debit: 0, credit: cogsTotal }] });
     }
-    return { entries: out };
+    return { entries: out, paiementsManquants: manquants };
   };
   const repairableMissing = invoicesWithoutEntry.map((inv) => ({ inv, res: inv.isOpeningBalance ? { opening: true } : buildMissingSaleEntries(inv) }));
   const repairMissingEntries = (onlyInv) => {
@@ -236,13 +281,14 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     const targets = repairableMissing.filter((r) => (!onlyInv || r.inv.id === onlyInv.id) && r.res.entries && !(typeof isLocked === "function" && isLocked(r.inv.date, settings)));
     const lockedCount = repairableMissing.filter((r) => (!onlyInv || r.inv.id === onlyInv.id) && r.res.entries && typeof isLocked === "function" && isLocked(r.inv.date, settings)).length;
     if (targets.length === 0) { showToast(lockedCount > 0 ? "Ces factures appartiennent à une période clôturée : rouvrez la période (avec motif) avant de régénérer l'écriture." : "Aucune écriture ne peut être régénérée automatiquement."); return; }
-    if (!window.confirm(`Régénérer ${targets.length} écriture(s) manquante(s) à partir des factures ? Chaque écriture reprend le détail de la facture (encaissement, produits, taxe) et sera marquée « régénérée ».`)) return;
+    const nbPaiements = targets.reduce((t, r) => t + ((r.res.paiementsManquants || []).length), 0);
+    if (!window.confirm(`Régénérer ${targets.length} écriture(s) manquante(s) à partir des factures ? Chaque écriture reprend le détail de la facture (encaissement, produits, taxe) et sera marquée « régénérée ».${nbPaiements ? `\n\nLa vente est inscrite au débit du client. ${nbPaiements} encaissement(s) absent(s) du journal seront aussi régénérés ; ceux déjà au journal ne sont pas touchés.` : ""}`)) return;
     const ids = new Set(targets.map((t) => String(t.inv.id)));
     const added = targets.flatMap((t) => t.res.entries);
     // Re-vérifie au moment de l'application : jamais de doublon si l'écriture est arrivée entre-temps.
     setEntries((prev) => {
       const already = new Set((prev || []).filter((e) => e.invoiceId && !isReversalEntry(e) && !isCogsEntry(e)).map((e) => String(e.invoiceId)));
-      const keep = added.filter((e) => !(already.has(String(e.invoiceId)) && !isCogsEntry(e)) && ids.has(String(e.invoiceId)));
+      const keep = added.filter((e) => (e.regeneratedFor ? ids.has(String(e.regeneratedFor)) && !already.has(String(e.regeneratedFor)) : !(already.has(String(e.invoiceId)) && !isCogsEntry(e)) && ids.has(String(e.invoiceId))));
       return [...(prev || []), ...keep];
     });
     const skipped = repairableMissing.filter((r) => !onlyInv && !r.res.entries && !r.res.opening).length;
@@ -755,6 +801,24 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
                     ) : (
                       <span className="sm:shrink-0" style={{ color: "#8A8370" }}>{r && r.res.problem ? `Vérification manuelle : ${r.res.problem}.` : "Contactez le support — nécessite une vérification manuelle."}</span>
                     ); })()}
+                    {!inv.isOpeningBalance && role === "Administrateur" && (
+                      <div className="w-full sm:w-auto sm:shrink-0">
+                        {attachInvId !== inv.id ? (
+                          <button data-testid="attach-open" onClick={() => { setAttachInvId(inv.id); setAttachEntryId(""); }} className="underline text-left" style={{ color: "#152238" }}>Rattacher une écriture existante</button>
+                        ) : (
+                          <div className="flex flex-col gap-1">
+                            <select data-testid="attach-select" value={attachEntryId} onChange={(e) => setAttachEntryId(e.target.value)} className="border rounded px-2 py-1 text-xs" style={{ borderColor: "#DDD6C4" }}>
+                              <option value="">{candidatsRattachement(inv).length ? "Choisir l'écriture…" : "Aucune écriture de même montant"}</option>
+                              {candidatsRattachement(inv).map((e) => <option key={e.id} value={e.id}>{e.date} — {e.label} — {fmt(sumDebit(e))}</option>)}
+                            </select>
+                            <div className="flex gap-3">
+                              <button data-testid="attach-confirm" onClick={() => rattacherEcriture(inv)} className="underline" style={{ color: "#0F6B5C" }}>Rattacher</button>
+                              <button onClick={() => setAttachInvId(null)} className="underline" style={{ color: "#8A8370" }}>Annuler</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

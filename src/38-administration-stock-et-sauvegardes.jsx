@@ -2,6 +2,7 @@
 // @module Administration stock et sauvegardes
 // @depends codeAffiche, soldeStock, APP_VERSION, RotateCcw, computeBalances, fmt, isFutureDate, isLocked, todayStr, uid, useEffect
 //   PCN_DISPONIBLE
+//   PCN_CODES_COMPLEMENTAIRES, PCN_AVIS_EXPERT, pcnEstComplementaire
 //   useState
 //   DEFAULT_ACCOUNTS, PLAN_COMPTABLE_PCN, compteOperation, setPlanComptableCourant
 //   compteOperation
@@ -71,9 +72,25 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
   const nbEcritures = (entries || []).filter((e) => e && !e.deleted).length;
   const verrouille = nbEcritures > 0;
   const nom = (p) => (p === "pcn" ? "Plan comptable national (PCN)" : "Plan actuel de Compta+");
+  const [accuseCoche, setAccuseCoche] = useState(false);
+  const [expertNom, setExpertNom] = useState(settings.pcnExpertNom || "");
+  const validations = settings.pcnValidations || {};
+  const utilises = new Set((entries || []).filter((e) => e && !e.deleted).flatMap((e) => (e.lines || []).map((l) => l.account)));
+  const nonValidesUtilises = PCN_CODES_COMPLEMENTAIRES.filter((c) => utilises.has(c) && !validations[c]);
+  const nbValides = PCN_CODES_COMPLEMENTAIRES.filter((c) => validations[c]).length;
+  const validerCodes = (codes, valide) => {
+    if (!isPrimaryAdmin) { showToast("Seul l'administrateur principal peut enregistrer la validation de l'expert."); return; }
+    if (valide && !expertNom.trim()) { showToast("Indiquez d'abord le nom de l'expert-comptable qui valide."); return; }
+    const next = { ...validations };
+    codes.forEach((c) => { if (valide) next[c] = { par: expertNom.trim(), date: todayStr() }; else delete next[c]; });
+    setSettings({ ...settings, pcnValidations: next, pcnExpertNom: expertNom.trim() || settings.pcnExpertNom || "" });
+    logAudit("Administration", valide ? "Validation de comptes PCN par l'expert" : "Retrait de validation de comptes PCN", `${codes.length} compte(s) — ${expertNom.trim() || "—"}`);
+    showToast(valide ? `${codes.length} compte(s) marqué(s) comme validés par l'expert.` : `${codes.length} compte(s) remis « À valider ».`);
+  };
   const changer = (cible) => {
     if (!isPrimaryAdmin) { showToast("Seul l'administrateur principal peut changer le plan comptable."); return; }
     if (verrouille) { showToast("Le plan comptable est verrouillé : des écritures existent déjà pour cette entreprise."); return; }
+    if (cible === "pcn" && !accuseCoche) { showToast("Cochez l'accusé de lecture de l'avis avant de choisir le PCN."); return; }
     if (!window.confirm(`Passer au « ${nom(cible)} » ? Ce choix ne pourra plus être modifié après la première écriture.`)) return;
     if (cible === "pcn") {
       // Charge le plan PCN (comptes postables) ; garde les comptes personnalisés ; réaffecte les produits.
@@ -82,8 +99,8 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
       if (setAccounts) setAccounts((prev) => [...chart, ...prev.filter((a) => !DEFAULT_ACCOUNTS.some((d) => d.code === a.code) && !chart.some((c) => c.code === a.code))]);
       if (setProducts) setProducts((prev) => prev.map((p) => p.type === "service" ? { ...p, account: compteOperation("prestations_services") } : p.type === "marchandise" ? { ...p, account: compteOperation("ventes_marchandises", p.provenance === "importe" ? "B_haiti" : "A_haiti") } : p));
     }
-    setSettings({ ...settings, planComptable: cible });
-    logAudit("Administration", "Choix du plan comptable", `${nom(current)} → ${nom(cible)}`);
+    setSettings({ ...settings, planComptable: cible, ...(cible === "pcn" ? { pcnAvisAccuse: { date: todayStr() } } : {}) });
+    logAudit("Administration", "Choix du plan comptable", `${nom(current)} → ${nom(cible)}${cible === "pcn" ? " (avis expert-comptable lu)" : ""}`);
     showToast(`Plan comptable : ${nom(cible)}.`);
   };
   return (
@@ -97,7 +114,53 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
       {verrouille && <div className="text-xs mb-2" style={{ color: "#8A8370" }}>Verrouillé : {nbEcritures} écriture(s) enregistrée(s).</div>}
       {!PCN_DISPONIBLE && <div className="text-xs" style={{ color: "#8A8370" }}>Plan comptable national (PCN) : en préparation, pas encore disponible pour les nouvelles écritures.</div>}
       {PCN_DISPONIBLE && !verrouille && current !== "pcn" && (
-        <button onClick={() => changer("pcn")} className="mt-2 text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#fff" }}>Choisir le PCN</button>
+        <div className="mt-2">
+          <div className="text-xs p-3 rounded mb-2" data-testid="pcn-avis" style={{ background: "#FAF8F1", border: "1px solid #EEE9DA", color: "#152238" }}>
+            <div className="font-semibold mb-1">Avis — Plan comptable national</div>
+            {PCN_AVIS_EXPERT}
+          </div>
+          <label className="flex items-start gap-2 text-xs mb-2" style={{ color: "#152238" }}>
+            <input type="checkbox" data-testid="pcn-accuse" checked={accuseCoche} onChange={(e) => setAccuseCoche(e.target.checked)} />
+            <span>J'ai pris connaissance de cet avis et je ferai valider les comptes « À valider » par mon expert-comptable avant de les utiliser.</span>
+          </label>
+          <button onClick={() => changer("pcn")} className="text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#fff", opacity: accuseCoche ? 1 : 0.6 }}>Choisir le PCN</button>
+        </div>
+      )}
+      {current === "pcn" && (
+        <div className="mt-3" data-testid="pcn-validation">
+          <div className="text-xs p-3 rounded mb-2" style={{ background: "#FAF8F1", border: "1px solid #EEE9DA", color: "#152238" }}>
+            <div className="font-semibold mb-1">Avis — Plan comptable national</div>
+            {PCN_AVIS_EXPERT}
+          </div>
+          <div className="text-xs mb-2" style={{ color: "#152238" }}>
+            Comptes complémentaires validés par l'expert : <b>{nbValides} / {PCN_CODES_COMPLEMENTAIRES.length}</b>
+          </div>
+          {nonValidesUtilises.length > 0 && (
+            <div className="text-xs mb-2 p-2 rounded" data-testid="pcn-non-valides-utilises" style={{ background: "#FBEAE5", color: "#A6432F" }}>
+              {nonValidesUtilises.length} compte(s) « À valider » figurent déjà dans vos écritures : {nonValidesUtilises.join(", ")}. Faites-les valider par votre expert-comptable.
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2 items-center mb-2">
+            <input value={expertNom} onChange={(e) => setExpertNom(e.target.value)} placeholder="Nom de l'expert-comptable"
+              className="border rounded px-2 py-1 text-xs" style={{ borderColor: "#DDD6C4" }} />
+            <button onClick={() => validerCodes(PCN_CODES_COMPLEMENTAIRES.filter((c) => !validations[c]), true)} className="text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#fff" }}>Marquer tous comme validés</button>
+          </div>
+          <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid #EEE9DA", borderRadius: 6 }}>
+            {PCN_CODES_COMPLEMENTAIRES.map((c) => {
+              const def = PLAN_COMPTABLE_PCN.find((x) => x.code === c);
+              const v = validations[c];
+              return (
+                <div key={c} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 px-2 py-1.5 text-xs" style={{ borderBottom: "1px solid #F1EDE0" }}>
+                  <span><b className="tabular">{c}</b> — {def ? def.name : "—"}</span>
+                  <span className="flex items-center gap-3 flex-wrap">
+                    {v ? <span style={{ color: "#3F7D58" }}>Validé — {v.par} ({v.date})</span> : <span style={{ color: "#B5651D" }}>À valider</span>}
+                    <button onClick={() => validerCodes([c], !v)} className="underline" style={{ color: "#152238" }}>{v ? "Retirer" : "Valider"}</button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );

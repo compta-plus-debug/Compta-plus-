@@ -8,7 +8,7 @@
 //   resizeImage, resolveMembership, roleLabel, rpSave, supabase, todayStr, uid, useBackNav
 //   useEffect, useState
 //   compteOperation
-//   planComptableCourant, PLAN_COMPTABLE_PCN, MSG_OUVERTURE_PCN
+//   planComptableCourant, PLAN_COMPTABLE_PCN, MSG_OUVERTURE_PCN, PCN_AVIS_EXPERT
 // @exports AdminModule
 // ═══ FIN DE L'EN-TÊTE ═══
 // Comptes d'une entreprise remise à zéro : ceux de SON plan comptable.
@@ -57,6 +57,18 @@ function AdminModule({
   const [migClients, setMigClients] = useState([{ id: uid(), name: "", amount: "", note: "" }]);
   const [migSuppliers, setMigSuppliers] = useState([{ id: uid(), name: "", amount: "", note: "" }]);
   const [migRunning, setMigRunning] = useState(false);
+  // v430 — PCN : pas de compte d'ouverture ; l'écart d'ouverture est imputé aux capitaux propres réels (54, 56, 55).
+  const [migCapitalCompte, setMigCapitalCompte] = useState("5412");
+  const [migCapital, setMigCapital] = useState("");
+  const [migReservesCompte, setMigReservesCompte] = useState("560");
+  const [migReserves, setMigReserves] = useState("");
+  const [migRAN, setMigRAN] = useState(""); // positif = 550 (créditeur) ; négatif = 551 (débiteur)
+  const estPcn = settings.planComptable === "pcn" && planComptableCourant() === "pcn";
+  const migActifs = (Number(migCaisse) || 0) + (Number(migBanque) || 0) + (Number(migStock) || 0)
+    + migClients.reduce((t, r) => t + (r.name.trim() && Number(r.amount) > 0 ? Number(r.amount) : 0), 0);
+  const migDettes = migSuppliers.reduce((t, r) => t + (r.name.trim() && Number(r.amount) > 0 ? Number(r.amount) : 0), 0);
+  const migCapitauxSaisis = (Number(migCapital) || 0) + (Number(migReserves) || 0) + (Number(migRAN) || 0);
+  const migEcart = Math.round((migActifs - migDettes - migCapitauxSaisis) * 100) / 100;
   const ensure108 = () => {
     if (!accounts.some((a) => a.code === "108")) {
       setAccounts((prev) => [...prev, { code: "108", name: "Report d'ouverture (solde initial)", type: "Capitaux propres" }]);
@@ -68,7 +80,7 @@ function AdminModule({
 
   const runMigration = async () => {
     if (migRunning) return;
-    if (planComptableCourant() !== "actuel") { showToast(MSG_OUVERTURE_PCN); return; }
+    if (planComptableCourant() !== "actuel" && !estPcn) { showToast(MSG_OUVERTURE_PCN); return; }
     if (isFutureDate(migDate)) { showToast("Impossible d'utiliser une date future pour le solde d'ouverture."); return; }
     if (isLocked(migDate, settings)) { showToast(`La période comptable est clôturée jusqu'au ${settings.lockDate} inclus.`); return; }
     const caisse = Number(migCaisse) || 0;
@@ -78,6 +90,55 @@ function AdminModule({
     const supplierRows = migSuppliers.filter((r) => r.name.trim() && Number(r.amount) > 0);
     if (caisse <= 0 && banque <= 0 && stockValue <= 0 && clientRows.length === 0 && supplierRows.length === 0) {
       showToast("Renseignez au moins un montant (trésorerie, stock, créance ou dette) avant de générer le solde d'ouverture.");
+      return;
+    }
+    if (estPcn) {
+      // PCN : UNE écriture d'ouverture équilibrée. Actif au débit, dettes et capitaux propres au crédit.
+      if (Math.abs(migEcart) > 0.004) { showToast(`L'écriture d'ouverture n'est pas équilibrée : écart de ${fmt(migEcart)}. Imputez-le aux capitaux propres (capital, réserves ou report à nouveau) avant de continuer.`); return; }
+      const cCaisse = compteOperation("caisse"), cBanque = compteOperation("banque");
+      const cClients = compteOperation("clients", "haiti"), cFourn = compteOperation("fournisseurs", "local");
+      const cStock = settings.stockValuationMethod === "actif" ? compteOperation("stock_marchandises", "A") : compteOperation("achats_marchandises", "A");
+      const ran = Number(migRAN) || 0;
+      const cRAN = ran < 0 ? "551" : "550";
+      const lignes = [];
+      const D = (account, v) => { if (v > 0) lignes.push({ account, debit: v, credit: 0 }); };
+      const C = (account, v) => { if (v > 0) lignes.push({ account, debit: 0, credit: v }); };
+      D(cCaisse, caisse); D(cBanque, banque); D(cStock, stockValue);
+      const totClients = clientRows.reduce((t, r) => t + Number(r.amount), 0);
+      const totFourn = supplierRows.reduce((t, r) => t + Number(r.amount), 0);
+      D(cClients, totClients); C(cFourn, totFourn);
+      C(migCapitalCompte, Number(migCapital) || 0); C(migReservesCompte, Number(migReserves) || 0);
+      if (ran < 0) D(cRAN, Math.abs(ran)); else C(cRAN, ran); // 551 (solde débiteur) s'inscrit au débit, 550 (solde créditeur) au crédit
+      const manquants = [...new Set(lignes.map((l) => l.account))].filter((c) => !c || !accounts.some((a) => a.code === c));
+      if (manquants.length) { showToast(`Compte(s) absent(s) du plan comptable : ${manquants.join(", ") || "?"}. Rien n'a été enregistré.`); return; }
+      const totD = lignes.reduce((t, l) => t + l.debit, 0), totC = lignes.reduce((t, l) => t + l.credit, 0);
+      if (Math.abs(totD - totC) > 0.004) { showToast("L'écriture d'ouverture n'est pas équilibrée. Rien n'a été enregistré."); return; }
+      setMigRunning(true);
+      const openId = uid();
+      const nowIso = new Date().toISOString();
+      setEntries((prev) => [...prev, { id: openId, date: migDate, createdAt: nowIso, label: "Bilan d'ouverture", kind: "ouverture", lines: lignes }]);
+      const nInv = [], nPur = [], nCli = [], nFou = [];
+      clientRows.forEach((r) => {
+        const note = r.note.trim() ? `Solde d'ouverture — ${r.note.trim()}` : "Solde d'ouverture";
+        nInv.push({ id: uid(), date: migDate, createdAt: nowIso, client: r.name.trim(), items: [{ name: note, qty: 1, price: Number(r.amount) }], total: Number(r.amount), paymentMode: "credit", status: "impayé", isOpeningBalance: true, openingEntryId: openId });
+        if (!clients.some((c) => c.name.trim().toLowerCase() === r.name.trim().toLowerCase()) && !nCli.some((c) => c.name.toLowerCase() === r.name.trim().toLowerCase())) nCli.push({ id: uid(), name: r.name.trim(), phone: "", note: "Ajouté via le bilan d'ouverture" });
+      });
+      supplierRows.forEach((r) => {
+        const note = r.note.trim() ? `Solde d'ouverture — ${r.note.trim()}` : "Solde d'ouverture";
+        nPur.push({ id: uid(), date: migDate, createdAt: nowIso, supplier: r.name.trim(), label: note, amount: Number(r.amount), paymentMode: "credit", status: "à payer", isOpeningBalance: true, openingEntryId: openId });
+        if (!suppliers.some((x) => x.name.trim().toLowerCase() === r.name.trim().toLowerCase()) && !nFou.some((x) => x.name.toLowerCase() === r.name.trim().toLowerCase())) nFou.push({ id: uid(), name: r.name.trim(), contact: "" });
+      });
+      if (nInv.length) setInvoices((prev) => [...prev, ...nInv]);
+      if (nPur.length) setPurchases((prev) => [...prev, ...nPur]);
+      if (nCli.length) setClients((prev) => [...prev, ...nCli]);
+      if (nFou.length) setSuppliers((prev) => [...prev, ...nFou]);
+      const resume = `Actif ${fmt(migActifs)} · Dettes ${fmt(migDettes)} · Capitaux propres ${fmt(migCapitauxSaisis)}`;
+      showToast(`Bilan d'ouverture enregistré : ${resume}.`);
+      logAudit("Administration", "Bilan d'ouverture (PCN)", resume);
+      setMigCaisse(""); setMigBanque(""); setMigStock(""); setMigCapital(""); setMigReserves(""); setMigRAN("");
+      setMigClients([{ id: uid(), name: "", amount: "", note: "" }]);
+      setMigSuppliers([{ id: uid(), name: "", amount: "", note: "" }]);
+      setMigRunning(false);
       return;
     }
     setMigRunning(true);
@@ -1207,6 +1268,47 @@ function AdminModule({
             ))}
             <button onClick={() => addMigRow(setMigSuppliers)} className="text-xs underline mt-1" style={{ color: "#152238" }}>+ Ajouter un fournisseur</button>
           </div>
+
+          {estPcn && (
+            <div className="mb-6 p-4 rounded" data-testid="pcn-ouverture-capitaux" style={{ background: "#FAF8F1", border: "1px solid #EEE9DA" }}>
+              <div className="text-xs font-semibold mb-1" style={{ color: "#152238" }}>Capitaux propres à l'ouverture (PCN)</div>
+              <p className="text-xs mb-3" style={{ color: "#8A8370" }}>
+                Le PCN ne prévoit pas de compte d'ouverture. L'écriture d'ouverture reprend l'actif au débit, les dettes et les capitaux propres au crédit : la différence doit être imputée à un compte de capitaux propres (capital, réserves, report à nouveau). Faites confirmer cette répartition par votre expert-comptable.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs" style={{ color: "#8A8370" }}>Capital — compte</label>
+                  <select value={migCapitalCompte} onChange={(e) => setMigCapitalCompte(e.target.value)} className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                    {["5401", "5402", "5411", "5412"].map((c) => <option key={c} value={c}>{c} — {(PLAN_COMPTABLE_PCN.find((x) => x.code === c) || {}).name}</option>)}
+                  </select>
+                  <input type="number" min="0" data-testid="mig-capital" value={migCapital} onChange={(e) => setMigCapital(e.target.value)} placeholder="Montant du capital"
+                    className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
+                </div>
+                <div>
+                  <label className="text-xs" style={{ color: "#8A8370" }}>Réserves — compte</label>
+                  <select value={migReservesCompte} onChange={(e) => setMigReservesCompte(e.target.value)} className="w-full border rounded px-2 py-1.5 text-sm mt-1" style={{ borderColor: "#DDD6C4" }}>
+                    {["560", "561", "562"].map((c) => <option key={c} value={c}>{c} — {(PLAN_COMPTABLE_PCN.find((x) => x.code === c) || {}).name}</option>)}
+                  </select>
+                  <input type="number" min="0" data-testid="mig-reserves" value={migReserves} onChange={(e) => setMigReserves(e.target.value)} placeholder="Montant des réserves"
+                    className="w-full border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-xs" style={{ color: "#8A8370" }}>Bénéfices non répartis (550 si positif, 551 si négatif)</label>
+                  <input type="number" data-testid="mig-ran" value={migRAN} onChange={(e) => setMigRAN(e.target.value)} placeholder="Report à nouveau (peut être négatif)"
+                    className="w-full sm:w-64 border rounded px-2 py-1.5 text-sm mt-1 tabular" style={{ borderColor: "#DDD6C4" }} />
+                </div>
+              </div>
+              <div className="text-xs mt-3" data-testid="mig-ecart" style={{ color: Math.abs(migEcart) > 0.004 ? "#A6432F" : "#3F7D58" }}>
+                Actif {fmt(migActifs)} − dettes {fmt(migDettes)} = situation nette {fmt(migActifs - migDettes)} · capitaux propres saisis {fmt(migCapitauxSaisis)} · écart {fmt(migEcart)}
+              </div>
+              {Math.abs(migEcart) > 0.004 && (
+                <button onClick={() => setMigRAN(String((Number(migRAN) || 0) + migEcart))} className="mt-2 text-xs underline" data-testid="mig-imputer" style={{ color: "#152238" }}>
+                  Imputer l'écart aux bénéfices non répartis (550/551)
+                </button>
+              )}
+              <div className="text-xs mt-3" style={{ color: "#8A8370" }}>Les comptes complémentaires « À valider » se valident dans Administration, Plan comptable de l'entreprise.</div>
+            </div>
+          )}
 
           <button onClick={runMigration} disabled={migRunning} className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: migRunning ? 0.6 : 1 }}>
             {migRunning ? "Génération en cours..." : "Générer les écritures d'ouverture"}
