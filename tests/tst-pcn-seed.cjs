@@ -42,6 +42,12 @@ for (const [code, type] of Object.entries(attendus)) {
 for (const code of ["445", "4456", "179", "311", "3113", "66", "9011"]) check(!set.has(code), "code qui ne doit pas être dans le seed : " + code);
 check(EN_ATTENTE.length >= 4, "points en attente non listés");
 check(PLAN.length >= 300, "seed trop court : " + PLAN.length);
+// v429 : 7 comptes de la nomenclature officielle (texte OCPAH) qui manquaient au plan, tous sous un parent existant.
+const OFFICIELS_V429 = { "20084": "2008", "20085": "2008", "20086": "2008", "75102": "7510", "75103": "7510", "75104": "7510", "75152": "7515" };
+for (const [code, parent] of Object.entries(OFFICIELS_V429)) {
+  const c = PLAN.find((x) => x.code === code);
+  check(!!c && c.parent === parent && c.postable === true, "compte officiel v429 absent ou mal rattaché : " + code);
+}
 console.log("comptes : " + PLAN.length + " — fails=" + fails);
 console.log(fails === 0 ? "TOUT PASSE" : "ECHECS");
 process.exit(fails ? 1 : 0);

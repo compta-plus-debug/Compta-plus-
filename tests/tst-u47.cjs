@@ -15,21 +15,25 @@ const invs=[
 {const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'445'},primary:true,cats:{invoices:invs,entries:[]}});
  await p.getByText('Comptabilité',{exact:false}).first().click();await p.waitForTimeout(900);
  ok('écarts signalés : 4 factures sans écriture',/4 écarts? détecté/.test(await p.locator('body').innerText()));
- ok('bouton de régénération proposé pour les 2 factures fiables',/Régénérer les 2 écriture/.test(await g(p,'repair-missing-entries').innerText()));
+ ok('bouton de régénération proposé pour les 3 factures fiables (v431 : vente à crédit avec encaissement incluse)',/Régénérer les 3 écriture/.test(await g(p,'repair-missing-entries').innerText()));
  await g(p,'repair-missing-entries').click();await p.waitForTimeout(1500);
  const ent=await p.evaluate(()=>window.__srv.getCat('entries')||[]);
- ok('2 écritures créées (ni plus, ni moins)',ent.length===2,ent.length);
+ ok('4 écritures créées : 3 ventes + l\'encaissement de FAC-4 absent du journal',ent.length===4,ent.length);
  const e1=ent.find(e=>e.invoiceId==='i1'),e2=ent.find(e=>e.invoiceId==='i2');
  ok('FAC-1 (crédit) : 411 débit 200 / 707 crédit 200',!!e1&&e1.lines.some(l=>l.account==='411'&&l.debit===200)&&e1.lines.some(l=>l.account==='707'&&l.credit===200),e1);
  const bal=(e)=>Math.abs(e.lines.reduce((s,l)=>s+l.debit-l.credit,0))<0.001;
  ok('FAC-2 : équilibrée, caisse 726, 445 = 66, 706 = 500−remise+frais',!!e2&&bal(e2)&&e2.lines.some(l=>l.account==='530'&&l.debit===726)&&e2.lines.some(l=>l.account==='445'&&l.credit===66),e2);
  ok('écritures marquées « régénérées »',ent.every(e=>e.regenerated===true));
- ok('aucune écriture inventée pour l\'article disparu ni pour la facture déjà encaissée',!ent.some(e=>e.invoiceId==='i3'||e.invoiceId==='i4'));
- ok('il reste 2 écarts à vérifier manuellement',/2 écarts? détecté/.test(await p.locator('body').innerText()));
+ ok('aucune écriture inventée pour l\'article disparu',!ent.some(e=>e.invoiceId==='i3'));
+ const e4=ent.find(e=>e.invoiceId==='i4');
+ ok('FAC-4 : vente au débit du CLIENT pour le total (100), jamais de la caisse',!!e4&&e4.lines.some(l=>l.account==='411'&&l.debit===100)&&!e4.lines.some(l=>l.account==='530'),e4);
+ const pe=ent.find(e=>e.regeneratedFor==='i4');
+ ok('FAC-4 : encaissement 530 débit 40 / 411 crédit 40, sans invoiceId',!!pe&&!pe.invoiceId&&pe.lines.some(l=>l.account==='530'&&l.debit===40)&&pe.lines.some(l=>l.account==='411'&&l.credit===40),pe);
+ ok('il reste 1 écart à vérifier manuellement',/1 écart détecté/.test(await p.locator('body').innerText()));
  await g(p,'repair-missing-entries').count()===0;
  ok('plus de bouton de régénération (rien de fiable à réparer)',(await g(p,'repair-missing-entries').count())===0);
  // idempotence : un 2e clic impossible → pas de doublon
- const n2=(await p.evaluate(()=>window.__srv.getCat('entries')||[])).length;ok('pas de doublon',n2===2,n2);
+ const n2=(await p.evaluate(()=>window.__srv.getCat('entries')||[])).length;ok('pas de doublon',n2===4,n2);
  await p.close();}
 // Période clôturée : rien n'est régénéré
 {const {p}=await boot(b,{settings:{companyName:'Test',currency:'HTG',taxAccount:'445',lockDate:today},primary:true,cats:{invoices:invs.slice(0,1),entries:[]}});
