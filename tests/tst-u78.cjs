@@ -1,4 +1,4 @@
-// v431 : facture à crédit avec encaissement (cas F0029) : régénération sans doublon ; rattachement d'une écriture saisie à la main.
+// v432 : facture à crédit avec encaissement (cas F0029) : régénération sans doublon ; rattachement d'une écriture saisie à la main.
 const {chromium}=require('playwright');const {boot}=require('./tst-harness.cjs');
 let fails=0;const ok=(n,c,i)=>{console.log((c?'PASS ':'FAIL ')+n+(c?'':' '+JSON.stringify(i)));if(!c)fails++};
 const g=(p,t)=>p.locator('[data-testid="'+t+'"]');
@@ -59,6 +59,18 @@ const open=async(p)=>{await p.getByText('Comptabilité',{exact:false}).first().c
  const f=F29();f.linkedEntryIds=['e-man'];
  const {p}=await boot(b,{settings:S,primary:true,cats:{invoices:[f],entries:[man,rev]}});await open(p);
  ok('E : rattachement contrepassé → l\'écart réapparaît',/1 écart détecté/.test(await p.locator('body').innerText()));await p.close();}
+// G) identifiant NUMÉRIQUE (écriture saisie à la main sur le vrai site) : le rattachement doit fonctionner ; pas de débordement à l'écran
+{const man={id:1766397613000,date:'2026-12-22',createdAt:'2026-12-22T06:20:13Z',label:'Vente de marchandises',lines:[{account:'411',debit:8000,credit:0},{account:'707',debit:0,credit:5000},{account:'706',debit:0,credit:2500},{account:'445',debit:0,credit:500}]};
+ const {p,errs}=await boot(b,{settings:S,primary:true,cats:{invoices:[F29()],entries:[man]}});await open(p);
+ await p.getByRole('button',{name:'Voir le détail'}).click();await p.waitForTimeout(300);
+ await g(p,'attach-open').click();await p.waitForTimeout(200);
+ const deb=await p.evaluate(()=>{const e=document.querySelector('[data-testid="attach-select"]');let n=e;while(n&&n!==document.body){if(n.scrollWidth>n.clientWidth+1&&getComputedStyle(n).overflowX==='visible'&&n.getBoundingClientRect().right>window.innerWidth+1)return 'deborde';n=n.parentElement}return document.documentElement.scrollWidth>window.innerWidth+1?'page':'ok'});
+ ok('G : pas de débordement horizontal (ordinateur)',deb==='ok',deb);
+ await g(p,'attach-select').selectOption({index:1});await g(p,'attach-confirm').click();await p.waitForTimeout(1800);
+ const inv=await p.evaluate(()=>window.__srv.getCat('invoices')||[]);
+ ok('G : rattachement effectif avec identifiant numérique',((inv.find(i=>i.id==='f29')||{}).linkedEntryIds||[]).length===1,inv);
+ ok('G : alerte levée',/aucun écart détecté/.test(await p.locator('body').innerText()));
+ ok('G : aucune erreur',errs.length===0,errs.slice(0,2));await p.close();}
 // F) invoice à crédit entièrement encaissée : l'écriture d'encaissement (même montant) ne bloque pas la régénération de la vente
 {const f=F29();f.payments=[{id:'p1',date:'2026-11-28',amount:8000,account:'530'}];f.status='payée';
  const pay={id:'e-pay',date:'2026-11-28',createdAt:'x',label:'Encaissement F0029 — Jacques',lines:[{account:'530',debit:8000,credit:0},{account:'411',debit:0,credit:8000}]};
