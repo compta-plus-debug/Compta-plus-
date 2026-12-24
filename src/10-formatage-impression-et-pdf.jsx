@@ -727,7 +727,7 @@ function downloadInvoicePDF(inv, settings) {
 // un résumé auto-généré des méthodes et provisions en cours (pas un éditeur de
 // notes libres) : suffisant pour donner une image fidèle sans construire un tout
 // nouveau système de rédaction de texte.
-function downloadEtatsFinanciersPDF({ settings, produitsAccounts, chargesAccounts, totalProduits, totalCharges, resultat, actifAccounts, passifAccounts, capitauxAccounts, totalActif, totalPassif, notes }) {
+function downloadEtatsFinanciersPDF({ etatPcn, settings, produitsAccounts, chargesAccounts, totalProduits, totalCharges, resultat, actifAccounts, passifAccounts, capitauxAccounts, totalActif, totalPassif, notes }) {
   if (!window.jspdf) { alert("Le générateur de PDF n'a pas fini de charger — réessayez dans quelques secondes."); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF();
@@ -748,17 +748,17 @@ function downloadEtatsFinanciersPDF({ settings, produitsAccounts, chargesAccount
   y += 8;
 
   doc.setFontSize(12);
-  doc.text("Compte de résultat", 14, y); y += 2;
+  doc.text(etatPcn ? "État des revenus et dépenses" : "Compte de résultat", 14, y); y += 2;
   doc.autoTable({
     startY: y + 4,
-    head: [["Compte", "Libellé", "Solde"]],
-    body: [
+    head: [etatPcn ? ["Code", "Rubrique", "Exercice", ...(etatPcn.precedent ? ["Précédent"] : [])] : ["Compte", "Libellé", "Solde"]],
+    body: (etatPcn ? etatPcn.rows : [
       ...produitsAccounts.filter((a) => a.solde !== 0).map((a) => [a.code, a.name, fmt(a.solde)]),
       ["", "Total produits", fmt(totalProduits)],
       ...chargesAccounts.filter((a) => a.solde !== 0).map((a) => [a.code, a.name, fmt(a.solde)]),
       ["", "Total charges", fmt(totalCharges)],
       ["", "Résultat de l'exercice", fmt(resultat)],
-    ].map((r) => r.map(pdfSafe)),
+    ]).map((r) => r.map(pdfSafe)),
     styles: { fontSize: 8 },
     headStyles: { fillColor: HEADER_RGB },
   });
@@ -798,7 +798,7 @@ function downloadEtatsFinanciersPDF({ settings, produitsAccounts, chargesAccount
   doc.save(`Etats-financiers-${todayStr()}.pdf`);
 }
 
-function downloadTablePDF({ title, settings, columns, rows, footerLines }) {
+function downloadTablePDF({ title, settings, columns, rows, footerLines, suite, sousTitre }) {
   if (!window.jspdf) { alert("Le générateur de PDF n'a pas fini de charger — réessayez dans quelques secondes."); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF();
@@ -815,6 +815,7 @@ function downloadTablePDF({ title, settings, columns, rows, footerLines }) {
   doc.setFontSize(9);
   doc.setTextColor(120, 120, 120);
   doc.text(`Généré le ${todayStr()}`, 14, y);
+  if (sousTitre) { doc.setTextColor(0, 0, 0); doc.text(pdfSafe(sousTitre), 14, y + 5); y += 5; }
   doc.setTextColor(0, 0, 0);
   doc.autoTable({
     startY: y + 5,
@@ -823,9 +824,18 @@ function downloadTablePDF({ title, settings, columns, rows, footerLines }) {
     styles: { fontSize: 9 },
     headStyles: { fillColor: HEADER_RGB },
   });
+  [].concat(suite || []).forEach((t) => { // tableaux suivants, chacun avec ses colonnes (annexe, livre d'inventaire)
+    let debut = doc.lastAutoTable.finalY + 8;
+    if (t.titre) {
+      if (debut > doc.internal.pageSize.getHeight() - 40) { doc.addPage(); debut = 16; }
+      doc.setFontSize(9); doc.text(pdfSafe(t.titre), 14, debut); debut += 3;
+    }
+    doc.autoTable({ startY: debut, head: [t.columns.map(pdfSafe)], body: t.rows.map((r) => r.map(pdfSafe)), styles: { fontSize: 9 }, headStyles: { fillColor: HEADER_RGB }, columnStyles: t.columnStyles || {} });
+  });
   if (footerLines && footerLines.length) {
     let fy = doc.lastAutoTable.finalY + 8;
     doc.setFontSize(10);
+    if (fy + footerLines.length * 6 > doc.internal.pageSize.getHeight() - 16) { doc.addPage(); fy = 16; }
     footerLines.forEach((line) => { doc.text(pdfSafe(line), 14, fy); fy += 6; });
   }
   // Mention de précision en pied de page (ne remplace pas l'expert-comptable)

@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Plan comptable national (PCN)
 // @depends (aucune)
-// @exports PLAN_COMPTABLE_PCN, PCN_POINTS_EN_ATTENTE, pcnCompte, PCN_CODES_COMPLEMENTAIRES, pcnEstComplementaire, PCN_AVIS_EXPERT
+// @exports PLAN_COMPTABLE_PCN, PCN_POINTS_EN_ATTENTE, pcnCompte, PCN_CODES_COMPLEMENTAIRES, pcnEstComplementaire, PCN_AVIS_EXPERT, PCN_CODES_AJOUTES_V429
 
 // Plan comptable national d'Haïti : seed généré depuis la NOMENCLATURE officielle du PCN uniquement
 // (point 4 : seuls les comptes de la nomenclature sont retenus ; les comptes cités seulement dans les commentaires sont exclus). Strict : aucun code hors de cette nomenclature, sauf les
@@ -416,5 +416,8 @@ const PCN_CODES_COMPLEMENTAIRES = [
 const pcnEstComplementaire = (code) => PCN_CODES_COMPLEMENTAIRES.includes(String(code));
 
 const PCN_AVIS_EXPERT = "Le Plan comptable national (PCN) est le référentiel applicable en Haïti aux entreprises commerciales, industrielles et agricoles. Compta+ en reprend la nomenclature officielle. Les comptes signalés « À valider » sont des subdivisions propres à Compta+, créées sous un compte parent officiel pour suivre des opérations que la nomenclature ne détaille pas ; ils ne figurent pas dans la liste officielle. Ils doivent être validés par votre expert-comptable ou comptable professionnel agréé avant leur utilisation dans vos écritures, vos états financiers et vos déclarations. Compta+ ne remplace pas l'avis d'un professionnel.";
+
+// v433 — comptes officiels ajoutés en v429 : complétés aussi dans les entreprises déjà passées au PCN.
+const PCN_CODES_AJOUTES_V429 = ["20084", "20085", "20086", "75102", "75103", "75104", "75152"];
 
 const pcnCompte = (code) => PLAN_COMPTABLE_PCN.find((c) => c.code === code) || null;

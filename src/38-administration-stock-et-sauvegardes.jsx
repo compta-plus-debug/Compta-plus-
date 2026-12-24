@@ -99,6 +99,11 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
       if (setAccounts) setAccounts((prev) => [...chart, ...prev.filter((a) => !DEFAULT_ACCOUNTS.some((d) => d.code === a.code) && !chart.some((c) => c.code === a.code))]);
       if (setProducts) setProducts((prev) => prev.map((p) => p.type === "service" ? { ...p, account: compteOperation("prestations_services") } : p.type === "marchandise" ? { ...p, account: compteOperation("ventes_marchandises", p.provenance === "importe" ? "B_haiti" : "A_haiti") } : p));
     }
+    if (cible === "actuel") {
+      setPlanComptableCourant("actuel");
+      if (setAccounts) setAccounts((prev) => [...DEFAULT_ACCOUNTS, ...prev.filter((a) => !PLAN_COMPTABLE_PCN.some((c) => c.code === a.code) && !DEFAULT_ACCOUNTS.some((d) => d.code === a.code))]);
+      if (setProducts) setProducts((prev) => prev.map((p) => p.type === "service" ? { ...p, account: compteOperation("prestations_services") } : p.type === "marchandise" ? { ...p, account: compteOperation("ventes_marchandises", "A_haiti") } : p));
+    }
     setSettings({ ...settings, planComptable: cible, ...(cible === "pcn" ? { pcnAvisAccuse: { date: todayStr() } } : {}) });
     logAudit("Administration", "Choix du plan comptable", `${nom(current)} → ${nom(cible)}${cible === "pcn" ? " (avis expert-comptable lu)" : ""}`);
     showToast(`Plan comptable : ${nom(cible)}.`);
@@ -108,7 +113,7 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
       <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Plan comptable de l'entreprise</div>
       <p className="text-xs mb-3" style={{ color: "#8A8370" }}>
         Le plan est choisi une fois pour l'entreprise et reste le même pour toutes ses écritures. Il est verrouillé dès la première écriture.
-        Les entreprises existantes restent sur le plan actuel.
+        Le PCN est proposé par défaut aux nouvelles entreprises ; celles qui ont déjà des écritures gardent leur plan.
       </p>
       <div className="text-xs mb-2" style={{ color: "#152238" }}>Plan en vigueur : <b>{nom(current)}</b></div>
       {verrouille && <div className="text-xs mb-2" style={{ color: "#8A8370" }}>Verrouillé : {nbEcritures} écriture(s) enregistrée(s).</div>}
@@ -125,6 +130,9 @@ function PlanComptablePanel({ settings, setSettings, entries, isPrimaryAdmin, sh
           </label>
           <button onClick={() => changer("pcn")} className="text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#fff", opacity: accuseCoche ? 1 : 0.6 }}>Choisir le PCN</button>
         </div>
+      )}
+      {current === "pcn" && !verrouille && (
+        <button onClick={() => changer("actuel")} data-testid="plan-actuel" className="text-xs underline" style={{ color: "#152238" }}>Utiliser plutôt le plan actuel de Compta+</button>
       )}
       {current === "pcn" && (
         <div className="mt-3" data-testid="pcn-validation">

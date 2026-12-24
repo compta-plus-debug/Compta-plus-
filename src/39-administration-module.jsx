@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Administration module
 // @depends APP_VERSION, BK_LABELS, CURRENCIES, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS, DEFAULT_PRODUCTS
-//   cleTaxeCollectee, PlanComptablePanel
+//   cleTaxeCollectee, PlanComptablePanel, ReprisePcnPanel
 //   DEFAULT_SUPPLIERS, GroupedTabNav, NET_MSG, PartialResetPanel, PricePolicyPanel, Plus, RestorePreviewModal
 //   TAX_SYSTEMS, bkBalance, bkBuildFile, bkDiff, bkDownload, bkVerify, ecInviteError, fmt
 //   genInviteToken, invoicePrefix, isFutureDate, isLocked, logClientError, oflClear, rangModule
@@ -875,8 +875,8 @@ function AdminModule({
     // ÉTAPE 1 — la date de clôture est effacée ET enregistrée sur le serveur AVANT de supprimer quoi que ce soit : la base
     // refuse de supprimer une écriture, une facture ou un achat daté dans une période clôturée ; sans cet ordre, ces pièces
     // étaient refusées puis rechargées depuis le serveur (elles « restaient » après la réinitialisation).
-    if (sel.compta && (settings.lockDate || settings.lastClosingDate)) {
-      const ns = { ...settings, lockDate: "", lastClosingDate: "" };
+    if (sel.compta && (settings.lockDate || settings.lastClosingDate || (settings.livreInventaire || []).length || settings.annexePcn)) {
+      const ns = { ...settings, lockDate: "", lastClosingDate: "", livreInventaire: [], annexePcn: {} };
       setSettings(ns);
       try { if (typeof saveCategoryNow === "function") await saveCategoryNow("settings", ns); } catch (e) { /* la vérification finale le signalera */ }
     }
@@ -1097,6 +1097,8 @@ function AdminModule({
           <BluetoothPrinterCard showToast={showToast} settings={settings} />
 
           <PlanComptablePanel settings={settings} setSettings={setSettings} entries={entries} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} setAccounts={setAccounts} products={products} setProducts={setProducts} />
+
+          <ReprisePcnPanel settings={settings} accounts={accounts} entries={entries} invoices={invoices} purchases={purchases} clients={clients} suppliers={suppliers} setAccounts={setAccounts} setEntries={setEntries} setInvoices={setInvoices} setPurchases={setPurchases} setClients={setClients} setSuppliers={setSuppliers} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
 
           <StockMethodPanel settings={settings} setSettings={setSettings} accounts={accounts} entries={entries} setEntries={setEntries} products={products} isPrimaryAdmin={isPrimaryAdmin} showToast={showToast} logAudit={logAudit} />
 

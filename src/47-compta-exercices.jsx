@@ -2,15 +2,16 @@
 // @module Compta exercices
 // @depends BilanClasseView, FX_USD_ACCOUNT, _membership, bilanClasse, bkBuildFile, fmt, fmtFx, fxDocs
 //   fxRateOn, fxcPosition, isLocked, rpSave, todayStr, uid, useMemo, useState
-//   compteOperation
+//   compteOperation, FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT, planComptableCourant
 // @exports ExercicesPanel
 // ═══ FIN DE L'EN-TÊTE ═══
 // Exercices comptables (v240) — trois volets :
 //   1. Consulter un exercice clos (bilan, résultat, balance avant clôture, journal), en lecture seule.
 //   2. Réévaluation des devises à la clôture : écart de change LATENT estimé et écriture proposée.
-//      Règle non encore validée par l'expert-comptable : rien n'est comptabilisé sans sa validation
-//      déclarée (nom de l'expert + case cochée). Écriture aux comptes 476 / 477 (différences de conversion,
-//      sans effet sur le résultat), extournée automatiquement le lendemain.
+//      Rien n'est comptabilisé sans la validation déclarée de l'expert (nom + case cochée).
+//      v434 — Compte en devises (disponibilités) : écart définitif, passé en RÉSULTAT (gains / pertes de change).
+//      Créances, dettes, emprunts : écart latent ; plan actuel : 476 / 477, extourné le lendemain ;
+//      PCN : estimation seule, aucune écriture (la nomenclature ne donne pas de compte d'attente).
 //   3. Réouverture encadrée du DERNIER exercice clos : administrateur, motif obligatoire, contrepassation
 //      de l'écriture de clôture à sa date, point de restauration, trace dans l'historique.
 
@@ -91,7 +92,9 @@ function exoLoanAt(loan, asOf) {
 // Plan de réévaluation. items : [{ kind: creance|dette|banque|emprunt, label, currency, foreign, book, account }]
 // rateOf(currency) → taux ou null. delta = valeur au taux de clôture - valeur comptable.
 // Actif (créance, banque) : delta > 0 = gain latent ; Passif (dette, emprunt) : delta > 0 = perte latente.
-function exoRevalPlan(items, rateOf) {
+// opts : { latent: false si aucun compte d'attente (PCN), gain, perte : comptes de résultat du change }
+function exoRevalPlan(items, rateOf, opts) {
+  const o = { latent: true, gain: "766", perte: "666", ...(opts || {}) };
   const rows = [], missing = [];
   (items || []).forEach((it) => {
     const rate = rateOf(it.currency);
@@ -102,13 +105,23 @@ function exoRevalPlan(items, rateOf) {
     rows.push({ ...it, rate, value, delta, nature: delta === 0 ? "nul" : gain ? "gain" : "perte" });
   });
   const totals = {
-    gain: exoR2(rows.filter((r) => r.nature === "gain").reduce((s, r) => s + Math.abs(r.delta), 0)),
-    perte: exoR2(rows.filter((r) => r.nature === "perte").reduce((s, r) => s + Math.abs(r.delta), 0)),
+    gain: exoR2(rows.filter((r) => r.nature === "gain" && r.kind !== "banque").reduce((s, r) => s + Math.abs(r.delta), 0)),
+    perte: exoR2(rows.filter((r) => r.nature === "perte" && r.kind !== "banque").reduce((s, r) => s + Math.abs(r.delta), 0)),
   };
+  // Disponibilités en devises : l'écart va au résultat, sans extourne.
+  const resultLines = [];
+  let cashDelta = 0;
+  rows.forEach((r) => {
+    if (r.kind !== "banque" || (r.nature !== "gain" && r.nature !== "perte")) return;
+    const d = Math.abs(r.delta);
+    cashDelta = exoR2(cashDelta + r.delta);
+    if (r.nature === "gain") resultLines.push({ account: r.account, debit: d, credit: 0 }, { account: o.gain, debit: 0, credit: d });
+    else resultLines.push({ account: o.perte, debit: d, credit: 0 }, { account: r.account, debit: 0, credit: d });
+  });
   const acc = {};
   const add = (code, side, amt) => { const k = code + "|" + side; acc[k] = exoR2((acc[k] || 0) + amt); };
   rows.forEach((r) => {
-    if (r.nature !== "gain" && r.nature !== "perte") return;
+    if (!o.latent || r.kind === "banque" || (r.nature !== "gain" && r.nature !== "perte")) return;
     const d = Math.abs(r.delta);
     // Gain latent (actif en hausse ou dette en baisse) : débit du compte, crédit 477 — le gain n'est pas pris en résultat.
     // Perte latente (actif en baisse ou dette en hausse) : débit 476, crédit du compte.
@@ -128,7 +141,7 @@ function exoRevalPlan(items, rateOf) {
     return { account: m.account, debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 };
   }).filter((l) => l.debit > 0 || l.credit > 0);
   const bal = exoR2(outLines.reduce((s, l) => s + l.debit - l.credit, 0));
-  return { rows, totals, lines: outLines, balanced: bal === 0, missing };
+  return { rows, totals, lines: outLines, resultLines, cashDelta, balanced: bal === 0, missing };
 }
 // Réouverture du dernier exercice clos : contrepassation de l'écriture de clôture, à sa date.
 function exoReopen(entries, motif, mkId, nowIso, by) {
@@ -147,6 +160,25 @@ function exoReopen(entries, motif, mkId, nowIso, by) {
   };
   const newSettings = { lastClosingDate: prevDate, lockDate: prevDate || "", exerciseReopen: { closingDate: last.date, motif, by: by || "", at: nowIso } };
   return { orig, entry, newSettings, closingDate: last.date, prevDate };
+}
+// Les dollars sortis APRÈS la date de réévaluation ont été évalués sans l'écart : sans ajustement, cet écart
+// serait compté deux fois. On reporte sur chaque sortie la part de l'écart qui revient aux dollars sortis.
+function exoRattrapageChange(entries, asOf, usdALaDate, delta) {
+  let reste = exoR2(delta), usd = Number(usdALaDate) || 0;
+  const out = [];
+  (entries || []).filter((e) => e.fxc && e.date > asOf && !e.cancelledBy && !e.reversalOf)
+    .slice().sort((a, b) => (a.date + (a.createdAt || "")).localeCompare(b.date + (b.createdAt || "")))
+    .forEach((e) => {
+      const f = e.fxc;
+      if (f.type === "buy") usd = exoR2(usd + f.usd);
+      else if ((f.type === "sell" || f.type === "spend") && usd > 0.004) {
+        const part = exoR2(reste * Math.min(1, f.usd / usd));
+        reste = exoR2(reste - part);
+        usd = exoR2(usd - f.usd);
+        if (Math.abs(part) > 0.004) out.push({ date: e.date, montant: part });
+      }
+    });
+  return out;
 }
 // </calcul-exercices>
 
@@ -235,34 +267,65 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
     return out;
   }, [entries, loans, asOf]);
   const rateOf = (cur) => (rateIn[cur] !== undefined && rateIn[cur] !== "" ? Number(rateIn[cur]) : fxRateOn(rates, cur, asOf));
-  const plan = exoRevalPlan(items, rateOf);
+  const auPcn = planComptableCourant() === "pcn";
+  const plan = exoRevalPlan(items, rateOf, { latent: !auPcn, gain: FX_GAIN_ACCOUNT.code, perte: FX_LOSS_ACCOUNT.code });
+  const estLatent = (r) => r.kind !== "banque";
   const curs = [...new Set(items.map((i) => i.currency))];
-  const accName = (code) => { const a = accounts.find((x) => x.code === code); return a ? a.name : (code === "476" ? EXO_DIFF_ACCOUNTS.actif.name : code === "477" ? EXO_DIFF_ACCOUNTS.passif.name : ""); };
-  const already = (entries || []).some((e) => e.exoReval && e.exoReval.asOf === asOf && !e.reversalOf && !e.cancelledBy);
+  const accName = (code) => { const a = accounts.find((x) => x.code === code); if (!a && code === FX_GAIN_ACCOUNT.code) return FX_GAIN_ACCOUNT.name; if (!a && code === FX_LOSS_ACCOUNT.code) return FX_LOSS_ACCOUNT.name; return a ? a.name : (code === "476" ? EXO_DIFF_ACCOUNTS.actif.name : code === "477" ? EXO_DIFF_ACCOUNTS.passif.name : ""); };
+// L'écriture latente est extournée dès sa création : elle compte quand même comme comptabilisée. Le compte
+  // en dollars n'a pas besoin de ce contrôle : une fois passé, son écart au même taux est nul.
+  const latentFait = (entries || []).some((e) => e.exoReval && e.exoReval.asOf === asOf && !e.fxc && !e.reversalOf);
+  const latentLines = latentFait ? [] : plan.lines;
+  const usdPos = items.filter((x) => x.kind === "banque").reduce((t, x) => t + x.foreign, 0);
+  const rattrapage = plan.resultLines.length ? exoRattrapageChange(entries, asOf, usdPos, plan.cashDelta) : [];
+  const rattrapageLines = (r) => r.montant > 0
+    ? [{ account: FX_LOSS_ACCOUNT.code, debit: r.montant, credit: 0 }, { account: FX_USD_ACCOUNT.code, debit: 0, credit: r.montant }]
+    : [{ account: FX_USD_ACCOUNT.code, debit: -r.montant, credit: 0 }, { account: FX_GAIN_ACCOUNT.code, debit: 0, credit: -r.montant }];
+  // Une réévaluation plus récente existe déjà : on ne revient pas sur une date antérieure.
+  const plusRecente = (entries || []).some((e) => e.fxc && e.fxc.type === "reval" && e.exoReval && e.date > asOf && !e.cancelledBy && !e.reversalOf);
+  const already = latentFait && !plan.resultLines.length;
+  const aComptabiliser = latentLines.length > 0 || plan.resultLines.length > 0;
   const exportReval = () => exoDownload("reevaluation-devises-" + asOf + ".csv", [
     ["Élément", "Devise", "Montant en devise", "Valeur comptable (HTG)", "Taux de clôture", "Valeur au taux de clôture (HTG)", "Écart", "Nature"],
-    ...plan.rows.map((r) => [r.label, r.currency, exoNum(r.foreign), exoNum(r.book), r.rate == null ? "" : r.rate, r.value == null ? "" : exoNum(r.value), exoNum(r.delta), r.nature === "gain" ? "gain latent" : r.nature === "perte" ? "perte latente" : r.nature === "taux" ? "taux manquant" : "aucun écart"]),
+    ...plan.rows.map((r) => [r.label, r.currency, exoNum(r.foreign), exoNum(r.book), r.rate == null ? "" : r.rate, r.value == null ? "" : exoNum(r.value), exoNum(r.delta), r.nature === "gain" ? (estLatent(r) ? "gain latent" : "gain (résultat)") : r.nature === "perte" ? (estLatent(r) ? "perte latente" : "perte (résultat)") : r.nature === "taux" ? "taux manquant" : "aucun écart"]),
     [], ["Écriture proposée à la date du " + asOf], ["Compte", "Intitulé", "Débit", "Crédit"],
-    ...plan.lines.map((l) => [l.account, accName(l.account), exoNum(l.debit), exoNum(l.credit)]),
+    ...[...plan.resultLines, ...latentLines].map((l) => [l.account, accName(l.account), exoNum(l.debit), exoNum(l.credit)]),
   ]);
   const bookReval = () => {
     if (!isAdmin) { showToast("Seul un administrateur peut comptabiliser cette écriture."); return; }
     if (isLocked(asOf, settings)) { showToast("La période comptable est clôturée jusqu'au " + settings.lockDate + " inclus : choisissez une date postérieure."); return; }
     if (already) { showToast("La réévaluation à cette date a déjà été comptabilisée."); return; }
     if (plan.missing.length) { showToast("Indiquez le taux de clôture manquant : " + plan.missing.join(", ") + "."); return; }
-    if (!plan.lines.length || !plan.balanced) { showToast("Aucune écriture à comptabiliser."); return; }
+    if (!aComptabiliser || !plan.balanced) { showToast("Aucune écriture à comptabiliser."); return; }
+    if (plan.resultLines.length && plusRecente) { showToast("Le compte en dollars a déjà été réévalué à une date plus récente que le " + asOf + "."); return; }
     if (!validated || expert.trim().length < 3) { showToast("Indiquez le nom de l'expert-comptable et cochez la validation avant de comptabiliser."); return; }
-    if (!window.confirm("Comptabiliser la réévaluation des devises au " + asOf + " ? Une écriture sera passée aux comptes 476/477, puis extournée automatiquement le lendemain. Le résultat n'est pas modifié.")) return;
-    const missingAcc = [];
-    [...plan.lines.map((l) => l.account)].forEach((c) => { if (!accounts.some((a) => a.code === c) && !missingAcc.includes(c)) missingAcc.push(c); });
-    if (missingAcc.length) setAccounts((prev) => [...prev, ...missingAcc.filter((c) => !prev.some((a) => a.code === c)).map((c) => (c === "476" ? EXO_DIFF_ACCOUNTS.actif : EXO_DIFF_ACCOUNTS.passif)).filter(Boolean).map((a) => ({ code: a.code, name: a.name, type: a.type }))]);
+    const message = [
+      plan.resultLines.length ? "Compte en dollars : l'écart est passé en résultat (définitif)." : "",
+      latentLines.length ? "Créances, dettes et emprunts : écriture aux comptes 476/477, extournée le lendemain, sans effet sur le résultat." : "",
+      rattrapage.length ? rattrapage.length + " sortie(s) de dollars postérieure(s) seront ajustées pour ne pas compter l'écart deux fois." : "",
+    ].filter(Boolean).join(" ");
+    if (!window.confirm("Comptabiliser la réévaluation des devises au " + asOf + " ? " + message)) return;
+    const toutes = [...plan.resultLines, ...latentLines, ...rattrapage.flatMap(rattrapageLines)].map((l) => l.account);
+    const connus = [EXO_DIFF_ACCOUNTS.actif, EXO_DIFF_ACCOUNTS.passif,
+      { code: FX_GAIN_ACCOUNT.code, name: FX_GAIN_ACCOUNT.name, type: "Produit" },
+      { code: FX_LOSS_ACCOUNT.code, name: FX_LOSS_ACCOUNT.name, type: "Charge" }];
+    const ajouts = connus.filter((c) => toutes.includes(c.code) && !accounts.some((a) => a.code === c.code));
+    if (ajouts.length) setAccounts((prev) => [...prev, ...ajouts.filter((c) => !prev.some((a) => a.code === c.code)).map((a) => ({ code: a.code, name: a.name, type: a.type }))]);
     const meta = { asOf, validatedBy: expert.trim(), rates: Object.fromEntries(curs.map((c) => [c, rateOf(c)])) };
-    const e1 = { id: uid(), date: asOf, createdAt: new Date().toISOString(), label: "Réévaluation des devises au " + asOf + " (écarts de conversion)", lines: plan.lines, exoReval: meta };
-    const e2 = { id: uid(), date: exoAddDays(asOf, 1), createdAt: new Date().toISOString(), label: "Extourne réévaluation des devises du " + asOf, lines: plan.lines.map((l) => ({ account: l.account, debit: l.credit, credit: l.debit })), reversalOf: e1.id };
-    e1.cancelledBy = e2.id;
-    setEntries((prev) => [...prev, e1, e2]);
-    logAudit("Comptabilité", "Réévaluation des devises comptabilisée", "Au " + asOf + " — validée par " + expert.trim() + " — gains latents " + fmt(plan.totals.gain) + ", pertes latentes " + fmt(plan.totals.perte));
-    showToast("Réévaluation comptabilisée au " + asOf + ", avec extourne le lendemain.");
+    const nouvelles = [];
+    if (plan.resultLines.length) {
+      nouvelles.push({ id: uid(), date: asOf, createdAt: new Date().toISOString(), label: "Écart de change du compte en dollars au " + asOf + " (résultat)", lines: plan.resultLines, exoReval: meta, fxc: { type: "reval", usd: 0, delta: plan.cashDelta } });
+      rattrapage.forEach((r) => nouvelles.push({ id: uid(), date: r.date, createdAt: new Date().toISOString(), label: "Ajustement du change sur la sortie de dollars du " + r.date + " (réévaluation au " + asOf + ")", lines: rattrapageLines(r), fxc: { type: "reval", usd: 0, delta: -r.montant } }));
+    }
+    if (latentLines.length) {
+      const e1 = { id: uid(), date: asOf, createdAt: new Date().toISOString(), label: "Réévaluation des devises au " + asOf + " (écarts de conversion)", lines: latentLines, exoReval: meta };
+      const e2 = { id: uid(), date: exoAddDays(asOf, 1), createdAt: new Date().toISOString(), label: "Extourne réévaluation des devises du " + asOf, lines: latentLines.map((l) => ({ account: l.account, debit: l.credit, credit: l.debit })), reversalOf: e1.id };
+      e1.cancelledBy = e2.id;
+      nouvelles.push(e1, e2);
+    }
+    setEntries((prev) => [...prev, ...nouvelles]);
+    logAudit("Comptabilité", "Réévaluation des devises comptabilisée", "Au " + asOf + " — validée par " + expert.trim() + " — écart du compte en dollars " + fmt(plan.cashDelta) + ", gains latents " + fmt(plan.totals.gain) + ", pertes latentes " + fmt(plan.totals.perte));
+    showToast("Réévaluation comptabilisée au " + asOf + ".");
     setValidated(false);
   };
 
@@ -349,7 +412,8 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
         <div className="bg-white rounded-lg p-5" style={{ border: "1px solid #E4DFD1" }} data-testid="exo-reval">
           <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Réévaluation des devises à la clôture</div>
           <p className="text-xs mb-3" style={{ color: "#8A8370" }}>
-            Les créances, dettes, emprunts et le compte en dollars encore ouverts sont revalorisés au taux de clôture. L'écart obtenu est un écart <b>latent</b> : il est estimé ici et n'affecte pas le résultat. Le traitement comptable en Haïti (comptes 476/477, provision éventuelle pour les pertes latentes) doit être <b>validé par votre expert-comptable</b> avant toute écriture : vous pouvez d'abord exporter l'état pour le lui soumettre.
+            Les créances, dettes, emprunts et le compte en dollars encore ouverts sont revalorisés au taux de clôture. L'écart du <b>compte en dollars</b> va au résultat. Les autres écarts sont <b>latents</b> et n'affectent pas le résultat (provision éventuelle pour les pertes latentes). Faites valider le traitement par votre expert-comptable.
+            {auPcn && <span className="block mt-1" data-testid="reval-pcn" style={{ color: "#B5651D" }}>Plan comptable national : les écarts latents sont estimés mais non comptabilisés, faute de compte désigné dans la nomenclature.</span>}
           </p>
           <div className="flex flex-wrap items-end gap-3 mb-4">
             <div><label className="text-xs block" style={{ color: "#8A8370" }}>Date de clôture</label><input type="date" value={asOf} max={today} onChange={(e) => setAsOf(e.target.value)} className={inp} style={bd} data-testid="reval-date" /></div>
@@ -362,7 +426,7 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
           ) : (
             <>
               <div className="overflow-x-auto"><table className="w-full text-sm" data-testid="reval-table">
-                <thead><tr style={{ background: "#C7CCDA" }}>{["Élément", "En devise", "Valeur comptable", "Au taux de clôture", "Écart latent"].map((h, i) => <th key={h} className={"py-2 px-3 font-medium " + (i > 0 ? "text-right" : "text-left")} style={th}>{h}</th>)}</tr></thead>
+                <thead><tr style={{ background: "#C7CCDA" }}>{["Élément", "En devise", "Valeur comptable", "Au taux de clôture", "Écart"].map((h, i) => <th key={h} className={"py-2 px-3 font-medium " + (i > 0 ? "text-right" : "text-left")} style={th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {plan.rows.map((r, i) => (
                     <tr key={i} data-testid="reval-row" style={{ borderTop: "1px solid #F3EFE3" }}>
@@ -379,11 +443,11 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
                 <div>Gains latents : <b className="tabular" style={{ color: "#0F6B5C" }} data-testid="reval-gain">{fmt(plan.totals.gain)}</b></div>
                 <div>Pertes latentes : <b className="tabular" style={{ color: "#A6432F" }} data-testid="reval-perte">{fmt(plan.totals.perte)}</b></div>
               </div>
-              {plan.lines.length > 0 && (
+              {aComptabiliser && (
                 <div className="mt-4 p-3 rounded" style={{ background: "#F7F4EA" }} data-testid="reval-proposal">
-                  <div className="text-xs font-medium mb-2" style={{ color: "#152238" }}>Écriture proposée au {asOf} (extournée le {exoAddDays(asOf, 1)})</div>
+                  <div className="text-xs font-medium mb-2" style={{ color: "#152238" }}>Écriture proposée au {asOf}{latentLines.length > 0 ? ` (les lignes 476/477 sont extournées le ${exoAddDays(asOf, 1)})` : ""}</div>
                   <table className="w-full text-xs"><tbody>
-                    {plan.lines.map((l, i) => <tr key={i}><td className="py-0.5 tabular pr-2">{l.account}</td><td className="py-0.5 pr-2">{accName(l.account)}</td><td className="py-0.5 text-right tabular">{l.debit ? fmt(l.debit) : ""}</td><td className="py-0.5 text-right tabular">{l.credit ? fmt(l.credit) : ""}</td></tr>)}
+                    {[...plan.resultLines, ...latentLines].map((l, i) => <tr key={i}><td className="py-0.5 tabular pr-2">{l.account}</td><td className="py-0.5 pr-2">{accName(l.account)}</td><td className="py-0.5 text-right tabular">{l.debit ? fmt(l.debit) : ""}</td><td className="py-0.5 text-right tabular">{l.credit ? fmt(l.credit) : ""}</td></tr>)}
                   </tbody></table>
                 </div>
               )}
@@ -395,8 +459,8 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
                   <div className="text-xs mb-2" style={{ color: "#7A7460" }}>Comptabilisation : réservée aux cas où l'expert-comptable a validé ce traitement.</div>
                   <div className="flex flex-wrap items-end gap-3">
                     <div><label className="text-xs block" style={{ color: "#8A8370" }}>Expert-comptable ayant validé</label><input value={expert} onChange={(e) => setExpert(e.target.value)} className={inp} style={{ ...bd, width: 240 }} placeholder="Nom et prénom" data-testid="reval-expert" /></div>
-                    <label className="flex items-center gap-2 text-xs cursor-pointer pb-2" style={{ color: "#152238" }}><input type="checkbox" checked={validated} onChange={(e) => setValidated(e.target.checked)} data-testid="reval-validated" /> Il a validé ce traitement (comptes 476/477, sans effet sur le résultat)</label>
-                    <button onClick={bookReval} disabled={already} data-testid="reval-book" className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: already ? 0.5 : 1 }}>Comptabiliser</button>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer pb-2" style={{ color: "#152238" }}><input type="checkbox" checked={validated} onChange={(e) => setValidated(e.target.checked)} data-testid="reval-validated" /> Il a validé ce traitement</label>
+                    <button onClick={bookReval} disabled={already || !aComptabiliser} data-testid="reval-book" className="px-4 py-2 rounded text-sm text-white" style={{ background: "#152238", opacity: already || !aComptabiliser ? 0.5 : 1 }}>Comptabiliser</button>
                   </div>
                   {already && <div className="text-xs mt-2" style={{ color: "#0F6B5C" }}>La réévaluation à cette date est déjà comptabilisée.</div>}
                 </div>

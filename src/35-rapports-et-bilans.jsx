@@ -1,7 +1,7 @@
 // ═══ MODULE ═══
 // @module Rapports et bilans
 // @depends CalendrierFiscalPanel, ComparatifPanel, DeclarationIRPanel, DeclarationTCAPanel, Download
-//   planComptableCourant, estCompteClient
+//   planComptableCourant, estCompteClient, EtatRevenusDepensesView, pcnExercices, pcnEtatResultat, pcnEtatLignes, pcnEtatPdfRows, pcnBilanSections, EmploisPcnView, AnnexePcnView, pcnEmplois, pcnImmobilisations, pcnAnnexe, pcnEmploisRows, pcnImmoRows, pcnAnnexeRows, LivreInventaireView
 //   EC_BALANCE_COLS, EC_JOURNAL_COLS, FileDown, GroupedTabNav, MENTION_EXPERT
 //   MENTION_EXPERT_COURTE, Printer, RetenuesPrestationsPanel, SimpleDonutChart, SimpleLineChart
 //   VersementsAnnuelsPanel, computeBalances, downloadEtatsFinanciersPDF, downloadTablePDF
@@ -143,6 +143,21 @@ function bilanClasseRows(cur, prev) {
     ...section("Dettes d'exploitation et autres dettes", ["dettesExpl"], "Total dettes d'exploitation", S.dettesExpl, pv((p) => p.sums.dettesExpl)),
     { t: "T", label: "TOTAL PASSIF ET CAPITAUX PROPRES", cur: S.totalPassif, prev: pv((p) => p.sums.totalPassif) },
   ];
+  if (planComptableCourant() === "pcn") {
+    // v436 : mêmes comptes, présentés selon le bilan schématique du PCN.
+    const resultatLigne = { t: "r", code: "—", name: "Résultat de l'exercice", cur: cur.resultat, prev: prev ? prev.resultat : 0 };
+    const g = pcnBilanSections(merged, new Set());
+    const blocs = (liste, ajout) => liste.flatMap(([label, rows]) => {
+      const l = label === "Avoir des actionnaires" ? [...rows, ...(ajout || [])] : rows;
+      if (!l.length) return [];
+      const tot = (k) => l.reduce((t, r) => t + r[k], 0);
+      return [{ t: "h", label }, ...l, { t: "s", label: "Total — " + label.toLowerCase(), cur: tot("cur"), prev: tot("prev") }];
+    });
+    return {
+      actif: [...blocs(g.actif), actif[actif.length - 1]],
+      passif: [...blocs(g.passif, [resultatLigne]), passif[passif.length - 1]],
+    };
+  }
   return { actif, passif };
 }
 function BilanClasseView({ cur, prev }) {
@@ -217,19 +232,21 @@ function fluxClassOf(code) {
   return "exploitation";
 }
 function fluxSplit(entry) {
-  const out = { exploitation: 0, investissement: 0, financement: 0 };
+  const out = { exploitation: 0, investissement: 0, financement: 0, change: 0 };
   const lines = entry.lines || [];
   const isCash = (a) => estCompteTresorerie(a);
   if (!lines.some((l) => isCash(l.account))) return out;
   lines.forEach((l) => {
     if (isCash(l.account)) return;
     // C = −Σ(débit − crédit des lignes hors trésorerie) : chaque ligne porte sa part.
-    out[fluxClassOf(l.account)] += Number(l.credit || 0) - Number(l.debit || 0);
+    // v434 : l'écart de réévaluation n'est pas un flux d'activité, il est présenté à part.
+    out[entry.fxc && entry.fxc.type === "reval" ? "change" : fluxClassOf(l.account)] += Number(l.credit || 0) - Number(l.debit || 0);
   });
   return out;
 }
 
-function RapportsModule({ payslips, employees, suppliers, accounts, balances, invoices, purchases, entries, settings, assets, riskProvisions, deferrals, loans, products, clients, showToast, planTier }) {
+function RapportsModule({ payslips, employees, suppliers, accounts, balances, invoices, purchases, entries, settings, assets, riskProvisions, deferrals, loans, products, clients, showToast, planTier, setSettings, canEditAnnexe, currentUserEmail }) {
+  const [exPcn, setExPcn] = useState("cours"); // exercice choisi pour les sources et emplois et l'annexe
   const [tab, setTab] = useState("resultat");
   useBackNav(tab, setTab, "resultat");
   const [detailMonth, setDetailMonth] = useState("");
@@ -397,10 +414,33 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
     grandlivre: "Grand livre",
     ventes: "Analyse des ventes",
     export: "Export",
+    emplois: "Sources et emplois de fonds",
+    annexe: "Annexe",
+    inventaire: "Livre d'inventaire",
   };
 
   const exportCurrentTabPDF = () => {
-    if (tab === "resultat") {
+    if (tab === "emplois" || tab === "annexe") {
+      const liste = pcnExercices(entries);
+      const ex = liste.find((e) => e.key === exPcn) || liste[0];
+      if (tab === "emplois") {
+        downloadTablePDF({ title: "Sources et emplois de fonds — " + ex.label, settings, columns: ["Rubrique", "Montant"], rows: pcnEmploisRows(pcnEmplois(accounts, entries, ex)), footerLines: [] });
+      } else {
+        const immo = pcnImmobilisations(accounts, entries, ex);
+        downloadTablePDF({
+          title: "Annexe — " + ex.label, settings, columns: ["Poste", "Début (A)", "Entrées / dotation (B)", "Sorties / diminution (C)", "Fin (D)"],
+          rows: [["ÉTAT DE L'ACTIF IMMOBILISÉ", "", "", "", ""], ...pcnImmoRows(immo.brut, immo.totalBrut), ["TABLEAU DES AMORTISSEMENTS", "", "", "", ""], ...pcnImmoRows(immo.amort, immo.totalAmort)],
+          suite: { columnStyles: { 0: { cellWidth: 60 } }, columns: ["Élément de l'annexe", "Informations"], rows: pcnAnnexeRows(pcnAnnexe({ accounts, entries, settings, ex, assets, loans, employees })) },
+          footerLines: ["Valeur nette des immobilisations : " + fmt(immo.net)],
+        });
+      }
+      return;
+    }
+    if (tab === "resultat" && planComptableCourant() === "pcn") {
+      const ex = pcnExercices(entries);
+      const lignes = pcnEtatLignes(pcnEtatResultat(accounts, entries, ex[0]), ex[1] ? pcnEtatResultat(accounts, entries, ex[1]) : null);
+      downloadTablePDF({ title: "État des revenus et dépenses", settings, columns: ["Code", "Rubrique", "Exercice", ...(ex[1] ? ["Précédent"] : [])], rows: pcnEtatPdfRows(lignes, !!ex[1]), footerLines: [] });
+    } else if (tab === "resultat") {
       downloadTablePDF({
         title: "Compte de résultat", settings,
         columns: ["Code", "Compte", "Solde"],
@@ -503,12 +543,12 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
         setTab={setTab}
         className="no-print"
         groups={[
-          { label: "États financiers", color: { bg: "#152238", text: "#fff", light: "#E8EAF0", lightText: "#152238" }, tabs: [["resultat", "Compte de résultat"], ["bilan", "Bilan simplifié"], ["balance", "Balance des comptes"], ["grandlivre", "Grand livre"], ["fluxTresorerie", "Flux de trésorerie"], ["comparatif", "Comparatif"]] },
+          { label: "États financiers", color: { bg: "#152238", text: "#fff", light: "#E8EAF0", lightText: "#152238" }, tabs: [["resultat", "Compte de résultat"], ["bilan", "Bilan simplifié"], ["balance", "Balance des comptes"], ["grandlivre", "Grand livre"], ["fluxTresorerie", "Flux de trésorerie"], ["comparatif", "Comparatif"], ...(planComptableCourant() === "pcn" ? [["emplois", "Sources et emplois"], ["annexe", "Annexe"], ["inventaire", "Livre d'inventaire"]] : [])] },
           { label: "Déclarations fiscales", color: { bg: "#A6432F", text: "#fff", light: "#F7E9E3", lightText: "#A6432F" }, tabs: [["declarationTCA", "Déclaration TCA"], ["declarationIR", "Impôt sur le Revenu"], ["versementsAnnuels", "Liste annuelle des versements"], ["retenuesPrestations", "Retenues sur prestations"], ["calendrierFiscal", "Calendrier fiscal"]] },
           { label: "Analyse & Export", color: { bg: "#9A7B1E", text: "#fff", light: "#FBF1DC", lightText: "#9A7B1E" }, tabs: [["ventes", "Analyse des ventes"], ["export", "Export"]] },
         ]}
       />
-      {tab !== "export" && (
+      {tab !== "export" && tab !== "inventaire" && (
         <div className="flex flex-wrap gap-2 mb-6 no-print">
           <button onClick={exportCurrentTabPDF} className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>
             <Download size={13} /> Télécharger « {reportTitles[tab]} » en PDF
@@ -519,7 +559,19 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
         </div>
       )}
 
-      {tab === "resultat" && (
+      {tab === "resultat" && planComptableCourant() === "pcn" && (
+        <EtatRevenusDepensesView accounts={accounts} entries={entries} settings={settings} />
+      )}
+      {tab === "emplois" && planComptableCourant() === "pcn" && (
+        <EmploisPcnView accounts={accounts} entries={entries} choix={exPcn} setChoix={setExPcn} />
+      )}
+      {tab === "annexe" && planComptableCourant() === "pcn" && (
+        <AnnexePcnView accounts={accounts} entries={entries} settings={settings} setSettings={setSettings} canEdit={!!canEditAnnexe} assets={assets} loans={loans} employees={employees} choix={exPcn} setChoix={setExPcn} />
+      )}
+      {tab === "inventaire" && planComptableCourant() === "pcn" && (
+        <LivreInventaireView accounts={accounts} entries={entries} settings={settings} setSettings={setSettings} canEdit={!!canEditAnnexe} par={currentUserEmail} products={products} assets={assets} invoices={invoices} purchases={purchases} showToast={showToast} />
+      )}
+      {tab === "resultat" && planComptableCourant() !== "pcn" && (
         <div className="grid gap-6" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
           <div style={{ minWidth: 0 }}>
             <div className="text-sm font-semibold mb-3" style={{ color: "#0F6B5C" }}>Produits</div>
@@ -665,19 +717,23 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
         const cashMovement = (entry) =>
           (entry.lines || []).reduce((s, l) => s + (estCompteTresorerie(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0);
 
-        const periodEntries = entries.filter((e) => (!fluxFrom || e.date >= fluxFrom) && (!fluxTo || e.date <= fluxTo) && cashMovement(e) !== 0);
-        const buckets = { exploitation: [], investissement: [], financement: [] };
+        const periodEntries = entries.filter((e) => (!fluxFrom || e.date >= fluxFrom) && (!fluxTo || e.date <= fluxTo) && e.kind !== "ouverture" && cashMovement(e) !== 0);
+        const buckets = { exploitation: [], investissement: [], financement: [], change: [] };
         periodEntries.forEach((e) => { const sp = fluxSplit(e); Object.keys(buckets).forEach((k) => { if (Math.abs(sp[k]) > 0.004) buckets[k].push({ entry: e, amount: sp[k] }); }); });
         const sumBucket = (key) => buckets[key].reduce((s, x) => s + x.amount, 0);
         const netExploitation = sumBucket("exploitation");
         const netInvestissement = sumBucket("investissement");
         const netFinancement = sumBucket("financement");
-        const variationNette = netExploitation + netInvestissement + netFinancement;
+        const effetChange = sumBucket("change");
+        const variationNette = netExploitation + netInvestissement + netFinancement + effetChange;
 
         const tresorerie = (upTo) => entries
           .filter((e) => (!upTo || e.date <= upTo))
           .reduce((s, e) => s + (e.lines || []).reduce((s2, l) => s2 + (estCompteTresorerie(l.account) ? Number(l.debit || 0) - Number(l.credit || 0) : 0), 0), 0);
-        const tresorerieDebut = fluxFrom ? tresorerie(new Date(new Date(fluxFrom).getTime() - 86400000).toISOString().slice(0, 10)) : 0;
+        const veille = fluxFrom ? new Date(new Date(fluxFrom).getTime() - 86400000).toISOString().slice(0, 10) : "";
+        // Les soldes d'ouverture datés dans la période font partie de la trésorerie de départ, pas des flux.
+        const ouverture = entries.filter((e) => e.kind === "ouverture" && (!fluxFrom || e.date >= fluxFrom) && (!fluxTo || e.date <= fluxTo)).reduce((s, e) => s + cashMovement(e), 0);
+        const tresorerieDebut = (fluxFrom ? tresorerie(veille) : 0) + ouverture;
         const tresorerieFin = tresorerie(fluxTo || null);
 
         const bucketLabels = { exploitation: "Activités opérationnelles", investissement: "Activités d'investissement", financement: "Activités de financement" };
@@ -715,6 +771,12 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
                       <td className="py-2 px-3 tabular text-right" style={{ color: sumBucket(key) >= 0 ? "#0F6B5C" : "#A6432F" }}>{fmt(sumBucket(key))}</td>
                     </tr>
                   ))}
+                  {Math.abs(effetChange) > 0.004 && (
+                    <tr data-testid="flux-change">
+                      <td className="py-2 pl-3 pr-1" style={{ color: "#152238", borderLeft: "3px solid #B5651D" }}>Effet des variations de change</td>
+                      <td className="py-2 px-3 tabular text-right" style={{ color: effetChange >= 0 ? "#0F6B5C" : "#A6432F" }}>{fmt(effetChange)}</td>
+                    </tr>
+                  )}
                   <tr style={{ background: "#FAF8F1" }}>
                     <td className="py-2 pl-3 pr-1 font-medium" style={{ color: "#152238", borderLeft: "3px solid #152238" }}>Variation nette de trésorerie</td>
                     <td className="py-2 px-3 tabular text-right font-medium" style={{ color: "#152238" }}>{fmt(variationNette)}</td>
@@ -986,7 +1048,7 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
             <p className="text-xs mb-3" style={{ color: "#8A8370" }}>
               Compte de résultat, bilan et annexes (méthodes et provisions en cours) réunis en un seul document — prêt à transmettre à une banque ou un tiers.
             </p>
-            <button onClick={() => downloadEtatsFinanciersPDF({ settings, produitsAccounts, chargesAccounts, totalProduits, totalCharges, resultat, actifAccounts, passifAccounts, capitauxAccounts, totalActif, totalPassif, notes: notesAnnexes })}
+            <button onClick={() => downloadEtatsFinanciersPDF({ etatPcn: planComptableCourant() === "pcn" ? (() => { const ex = pcnExercices(entries); return { precedent: !!ex[1], rows: pcnEtatPdfRows(pcnEtatLignes(pcnEtatResultat(accounts, entries, ex[0]), ex[1] ? pcnEtatResultat(accounts, entries, ex[1]) : null), !!ex[1]) }; })() : null, settings, produitsAccounts, chargesAccounts, totalProduits, totalCharges, resultat, actifAccounts, passifAccounts, capitauxAccounts, totalActif, totalPassif, notes: notesAnnexes })}
               className="px-3 py-1.5 rounded text-xs text-white" style={{ background: "#152238" }}>
               Télécharger (.pdf)
             </button>

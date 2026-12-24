@@ -44,8 +44,8 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
   const [date, setDate] = useState(todayStr());
   const [label, setLabel] = useState("");
   const [lines, setLines] = useState([
-    { account: accounts[0]?.code, debit: "", credit: "" },
-    { account: accounts[1]?.code, debit: "", credit: "" },
+    { account: "", debit: "", credit: "" },
+    { account: "", debit: "", credit: "" },
   ]);
   const [expanded, setExpanded] = useState(null);
   const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Charge" });
@@ -371,16 +371,16 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
   // Les comptes se chargent de façon asynchrone (stockage/Supabase) après le premier
   // rendu. Si le compte sélectionné dans une ligne n'existe plus dans la liste à jour
   // (ex : encore sur un compte par défaut alors que les vrais comptes viennent d'arriver),
-  // on le recale automatiquement sur le premier compte disponible pour éviter un menu
+  // on vide la ligne (v433 : aucun compte n'est choisi à la place de l'utilisateur) pour éviter un menu
   // déroulant vide et une écriture qui ne peut jamais s'équilibrer.
   useEffect(() => {
     if (!accounts.length) return;
     setLines((prev) => {
       let changed = false;
       const next = prev.map((l) => {
-        if (accounts.some((a) => a.code === l.account)) return l;
+        if (!l.account || accounts.some((a) => a.code === l.account)) return l;
         changed = true;
-        return { ...l, account: accounts[0]?.code };
+        return { ...l, account: "" };
       });
       return changed ? next : prev;
     });
@@ -419,7 +419,7 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       return { ...l, [field]: value };
     }));
   };
-  const addLine = () => setLines([...lines, { account: accounts[0]?.code, debit: "", credit: "" }]);
+  const addLine = () => setLines([...lines, { account: "", debit: "", credit: "" }]);
   const removeLine = (idx) => {
     if (lines.length <= 2) return;
     setLines(lines.filter((_, i) => i !== idx));
@@ -438,6 +438,10 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
     }
     if (isFutureDate(date)) {
       showToast("Impossible d'enregistrer une écriture à une date future — sélectionnez la date du jour ou une date passée.");
+      return;
+    }
+    if (lines.some((l) => (Number(l.debit) > 0 || Number(l.credit) > 0) && !l.account)) {
+      showToast("Choisissez un compte sur chaque ligne qui porte un montant.");
       return;
     }
     if (!balanced) {
@@ -459,8 +463,8 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
       setEntries((prev) => [...prev, { id: uid(), date, createdAt: new Date().toISOString(), label, lines: cleanLines }]);
       setLabel("");
       setLines([
-        { account: accounts[0]?.code, debit: "", credit: "" },
-        { account: accounts[1]?.code, debit: "", credit: "" },
+        { account: "", debit: "", credit: "" },
+        { account: "", debit: "", credit: "" },
       ]);
       showToast("Écriture enregistrée.");
       logAudit("Comptabilité", "Ajout écriture", `${label} — ${fmt(cleanLines.reduce((s, l) => s + l.debit, 0))}`);
@@ -645,8 +649,9 @@ function ComptaModule({ accounts, setAccounts, entries, setEntries: setEntriesPr
             </div>
             {lines.map((l, idx) => (
               <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 mb-2 items-center">
-                <select value={l.account} onChange={(e) => updateLine(idx, "account", e.target.value)}
+                <select data-testid="ligne-compte" value={l.account || ""} onChange={(e) => updateLine(idx, "account", e.target.value)}
                   className="col-span-6 border rounded px-2 py-1.5 text-sm" style={{ borderColor: "#DDD6C4" }}>
+                  <option value="">— Choisir un compte —</option>
                   {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
                 </select>
                 <input type="number" value={l.debit} onChange={(e) => updateLine(idx, "debit", e.target.value)}

@@ -3,7 +3,7 @@
 // @depends APP_VERSION, AchatModule, deconnexionSecurisee, AdminMfaEnforcer, AdminModule, AgriModule, AnnouncementsBanner
 //   setComptesUtilises
 //   estCompteTresorerie, estCompteCaisse
-//   setPlanComptableCourant, PCN_DISPONIBLE, compteOperation
+//   setPlanComptableCourant, PCN_DISPONIBLE, compteOperation, PLAN_COMPTABLE_PCN, PCN_CODES_AJOUTES_V429
 //   BZ_ACCOUNTS, Boxes, BtpModule, CRMModule, CURRENT_CURRENCY, CabinetSpace, CaisseBanqueModule
 //   CentreDeGestionModule, ComingSoon, ComptaModule, CreditCard, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS
 //   DEFAULT_PRODUCTS, DEFAULT_SETTINGS, DEFAULT_SUPPLIERS, DEFAULT_USERS, Dashboard, EcolesModule
@@ -382,7 +382,7 @@ function App() {
       try {
         await supabase.from("kv_store").upsert({
           company_id: newCompanyId, key: "compta-settings",
-          value: JSON.stringify({ v: 1, data: { ...DEFAULT_SETTINGS, companyName: trimmedName } }),
+          value: JSON.stringify({ v: 1, data: { ...DEFAULT_SETTINGS, companyName: trimmedName, planComptable: PCN_DISPONIBLE ? "pcn" : "actuel" } }),
           updated_at: new Date().toISOString(),
         }, { onConflict: "company_id,key" });
       } catch (e) { /* non bloquant — l'entreprise reste utilisable, juste avec le nom générique par défaut */ }
@@ -1040,6 +1040,10 @@ function App() {
             // locale (ex. DEFAULT_PRODUCTS) est alors la bonne base de départ à
             // sauvegarder normalement.
             loadedCategoriesRef.current[category] = true;
+            // v435 — entreprise toute neuve (ni réglages ni écritures enregistrés) : PCN par défaut.
+            if (category === "settings" && PCN_DISPONIBLE && (byKey["compta-entries"] === undefined || byKey["compta-entries"] === null)) {
+              setSettings((prev) => ({ ...prev, planComptable: "pcn" }));
+            }
           } else {
             // Toutes les tentatives ont échoué : on NE sait PAS s'il y a de vraies
             // données côté serveur. La sauvegarde automatique de cette catégorie
@@ -1306,6 +1310,24 @@ function App() {
       if (!(planComptableCourant() !== "actuel")) setAccounts((prev) => [...prev, ...missingBz.filter((b) => !prev.some((a) => a.code === b.code))]);
     }
   }, [loaded, accounts]);
+
+  // v435 : entreprise au PCN sans aucune écriture et sans le plan PCN chargé (cas d'une entreprise neuve) : on le charge.
+  useEffect(() => {
+    if (!loaded || !loadedCategoriesRef.current.accounts || !loadedCategoriesRef.current.entries || settings.planComptable !== "pcn" || planComptableCourant() !== "pcn") return;
+    if ((entries || []).length || accounts.some((a) => a.code === "1111")) return;
+    const chart = PLAN_COMPTABLE_PCN.filter((c) => c.postable).map((c) => ({ code: c.code, name: c.name, type: c.type }));
+    setAccounts((prev) => [...chart, ...prev.filter((a) => !DEFAULT_ACCOUNTS.some((d) => d.code === a.code) && !chart.some((c) => c.code === a.code))]);
+    setProducts((prev) => prev.map((p) => p.type === "service" ? { ...p, account: compteOperation("prestations_services") } : p.type === "marchandise" ? { ...p, account: compteOperation("ventes_marchandises", p.provenance === "importe" ? "B_haiti" : "A_haiti") } : p));
+  }, [loaded, accounts, entries, settings.planComptable]);
+
+  // v433 : une entreprise passée au PCN avant la v429 reçoit les 7 comptes officiels ajoutés depuis (ajout seul).
+  useEffect(() => {
+    if (!loaded || !loadedCategoriesRef.current.accounts || settings.planComptable !== "pcn" || planComptableCourant() !== "pcn") return;
+    const manquants = PCN_CODES_AJOUTES_V429.filter((c) => !accounts.some((a) => a.code === c));
+    if (!manquants.length) return;
+    const ajouts = PLAN_COMPTABLE_PCN.filter((c) => manquants.includes(c.code)).map((c) => ({ code: c.code, name: c.name, type: c.type }));
+    setAccounts((prev) => [...prev, ...ajouts.filter((n) => !prev.some((a) => a.code === n.code))]);
+  }, [loaded, accounts, settings.planComptable]);
 
   // Force une nouvelle tentative de sauvegarde immédiate pour toutes les catégories
   // en échec, plutôt que d'attendre la prochaine modification qui la déclencherait
@@ -3176,6 +3198,9 @@ function App() {
         )}
         {active === "rapports" && (
           <RapportsModule
+            setSettings={setSettings}
+            canEditAnnexe={role === "Administrateur"}
+            currentUserEmail={currentUserEmail}
             payslips={payslips}
             employees={employees}
             suppliers={suppliers}

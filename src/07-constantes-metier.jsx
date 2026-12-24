@@ -92,8 +92,8 @@ const VENDEUR_WRITABLE_CATEGORIES = ["products", "invoices", "movements", "entri
 // Chaque entreprise a UN plan, fixé au choix et verrouillé dès la première écriture.
 // Les modules lisent les comptes de taxe par clé (cleTaxeCollectee / cleTaxeDeductible),
 // jamais par code en dur : le code change selon le plan.
-// PCN_DISPONIBLE reste à false tant que les étapes S3 à S7 (clés logiques, modules, recette) ne sont pas livrées.
-const PCN_DISPONIBLE = false;
+// v433 : PCN ouvert en TEST et en PROD, à la demande écrite de l'utilisateur (23/12). Choix par entreprise, avant la 1re écriture.
+const PCN_DISPONIBLE = true;
 let _planComptableCourant = "actuel";
 const setPlanComptableCourant = (p) => { _planComptableCourant = p === "pcn" && PCN_DISPONIBLE ? "pcn" : "actuel"; };
 const planComptableCourant = () => _planComptableCourant;

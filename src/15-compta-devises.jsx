@@ -94,6 +94,7 @@ function fxcPosition(entries) {
     const f = e.fxc;
     if (f.type === "buy") { usd = fxR2(usd + f.usd); cost = fxR2(cost + f.cost); }
     else if (f.type === "sell" || f.type === "spend") { usd = fxR2(usd - f.usd); cost = fxR2(cost - f.costOut); }
+    else if (f.type === "reval") { cost = fxR2(cost + f.delta); } // v434 : écart de clôture passé en résultat
   });
   return { usd, cost, avg: usd > 0.004 ? cost / usd : 0 };
 }
