@@ -13,7 +13,7 @@ check(/code: "4456", name: "Taxe déductible sur achats \(TCA\)", type: "Actif"/
 check(!/code: "405"|code: "178"/.test(bloc), "405 ou 178 présent dans le plan actuel par défaut");
 check(/planComptable: "actuel"/.test(c07), "réglage planComptable absent des paramètres par défaut");
 check(/taxAccount: "445"/.test(c07), "taxAccount par défaut doit être 445 (plan actuel)");
-check(/const PCN_DISPONIBLE = false;/.test(c07), "PCN_DISPONIBLE doit rester à false tant que S3 à S7 ne sont pas livrés");
+check(/const PCN_DISPONIBLE = true;/.test(c07), "PCN_DISPONIBLE doit être à true (PCN ouvert depuis la v433)");
 check(/const cleTaxeCollectee = \(\) => \(_planComptableCourant === "pcn" \? "405" : "445"\);/.test(c07), "clé de taxe collectée incorrecte");
 check(/const cleTaxeDeductible = \(\) => \(_planComptableCourant === "pcn" \? "178" : "4456"\);/.test(c07), "clé de taxe déductible incorrecte");
 const c12 = lire("12-application-principale.jsx");

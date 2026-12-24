@@ -37,11 +37,11 @@ const items=[
  {kind:'dette',label:'Fournisseur',currency:'USD',foreign:500,book:70000,account:'401'},
 ];
 let p=L.exoRevalPlan(items,()=>140);
-ok('réévaluation : gains 210 000 (créance + compte USD)',p.totals.gain===210000+0*1&&true,p.totals);
+ok('gain latent 10 000 (créance) ; compte USD 200 000 en résultat',p.totals.gain===10000&&p.cashDelta===200000,p.totals);
 ok('réévaluation : pertes 100 000 (emprunt) + 0 (dette à 70 000 = 500×140)',p.totals.perte===100000,p.totals);
 ok('écriture proposée équilibrée',p.balanced&&Math.abs(p.lines.reduce((t,l)=>t+l.debit-l.credit,0))<0.005,p.lines);
 const g=(c)=>p.lines.find(l=>l.account===c)||{debit:0,credit:0};
-ok('lignes : 411 +10 000, 5121 +200 000, 477 crédit 210 000, 476 débit 100 000, 164 crédit 100 000',g('411').debit===10000&&g('5121').debit===200000&&g('477').credit===210000&&g('476').debit===100000&&g('164').credit===100000,p.lines);
+ok('lignes : 411 +10 000, 5121 +200 000, 477 crédit 210 000, 476 débit 100 000, 164 crédit 100 000',g('411').debit===10000&&!p.lines.some(l=>l.account==='5121')&&g('477').credit===10000&&p.resultLines.some(l=>l.account==='5121'&&l.debit===200000)&&p.resultLines.some(l=>l.account==='766'&&l.credit===200000)&&g('476').debit===100000&&g('164').credit===100000,p.lines);
 p=L.exoRevalPlan(items,()=>120);
 ok('dollar en baisse : perte sur créance et compte USD, gain sur emprunt et dette',p.rows[0].nature==='perte'&&p.rows[1].nature==='perte'&&p.rows[2].nature==='gain'&&p.rows[3].nature==='gain'&&p.balanced,p.rows.map(r=>r.nature));
 p=L.exoRevalPlan(items,(c)=>null);
