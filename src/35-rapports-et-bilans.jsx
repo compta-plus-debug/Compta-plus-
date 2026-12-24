@@ -550,9 +550,9 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
       />
       {tab !== "export" && tab !== "inventaire" && (
         <div className="flex flex-wrap gap-2 mb-6 no-print">
-          <button onClick={exportCurrentTabPDF} className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>
+          {reportTitles[tab] && <button onClick={exportCurrentTabPDF} className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded" style={{ background: "#152238", color: "#EFE9DD" }}>
             <Download size={13} /> Télécharger « {reportTitles[tab]} » en PDF
-          </button>
+          </button>}
           <button onClick={() => window.print()} className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded" style={{ border: "1px solid #DDD6C4", color: "#7A7460" }}>
             <Printer size={13} /> Imprimer
           </button>
