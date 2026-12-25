@@ -7,7 +7,7 @@
 // (React, Supabase, Tailwind, jsPDF…) afin que l'application puisse S'OUVRIR sans réseau
 // après une première ouverture en ligne. Jamais pour Supabase lui-même (données/API).
 
-const CACHE_NAME = "compta-plus-cache-20261224-439";
+const CACHE_NAME = "compta-plus-cache-20261225-439";
 const APP_SHELL = [
   "./",
   "./index.html",
