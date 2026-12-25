@@ -2563,6 +2563,9 @@ function App() {
     <div className="min-h-screen flex flex-col" style={{ background: "linear-gradient(160deg, #F4FBE8 0%, #DFF0BE 55%, #C7E296 100%)", fontFamily: "'Source Sans Pro', 'Inter', sans-serif" }}>
       <style>{`
         .tabular { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; }
+        /* v440 — cases à cocher et boutons radio : même taille partout. Sans cela, une ligne au texte long écrase sa case
+           (flex). :where() garde un poids nul : une taille fixée sur un élément précis reste prioritaire. */
+        :where(input[type="checkbox"], input[type="radio"]) { flex: 0 0 auto; width: 18px; height: 18px; accent-color: #0F6B5C; cursor: pointer; }
         .display { font-family: 'Spectral', serif; }
         .print-only { display: none; }
         /* Le texte affiché ne se sélectionne pas, ne se glisse pas et ne se dépose pas dans les champs : seuls les champs de saisie restent éditables. */
