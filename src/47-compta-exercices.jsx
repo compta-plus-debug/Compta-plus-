@@ -1,6 +1,6 @@
 // ═══ MODULE ═══
 // @module Compta exercices
-// @depends BilanClasseView, FX_USD_ACCOUNT, _membership, bilanClasse, bkBuildFile, fmt, fmtFx, fxDocs
+// @depends comptesAvecMouvements, BilanClasseView, FX_USD_ACCOUNT, _membership, bilanClasse, bkBuildFile, fmt, fmtFx, fxDocs
 //   fxRateOn, fxcPosition, isLocked, rpSave, todayStr, uid, useMemo, useState
 //   compteOperation, FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT, planComptableCourant
 // @exports ExercicesPanel
@@ -51,6 +51,14 @@ function exoBalancesAt(entries, to, excludeId) {
     (e.lines || []).forEach((l) => { b[l.account] = (b[l.account] || 0) + Number(l.debit || 0) - Number(l.credit || 0); });
   });
   return b;
+}
+// v444 : bilan à une date. Le résultat = soldes des comptes de produits et de charges non encore virés par une clôture
+// (nul pour un exercice clos). Un compte mouvementé absent du plan est repris (comptesAvecMouvements).
+function exoBilanAt(accounts, entries, to) {
+  const lus = comptesAvecMouvements(accounts, (entries || []).filter((e) => e.date && e.date <= to), planComptableCourant());
+  const b = exoBalancesAt(entries, to);
+  const resultat = exoR2(-lus.filter((a) => a.type === "Produit" || a.type === "Charge").reduce((t, a) => t + (b[a.code] || 0), 0));
+  return bilanClasse(lus, b, resultat);
 }
 // Situation d'un exercice : résultat, balance avant clôture, journal.
 function exoStatement(accounts, entries, ex) {
@@ -216,8 +224,8 @@ function ExercicesPanel({ accounts, setAccounts, entries, setEntries, settings, 
   const idx = list.findIndex((x) => x.key === sel.key);
   const prevEx = idx > 0 ? list[idx - 1] : null;
   const stPrev = useMemo(() => (prevEx ? exoStatement(accounts, entries, prevEx) : null), [accounts, entries, prevEx]);
-  const bilanCur = useMemo(() => bilanClasse(accounts, exoBalancesAt(entries, sel.to), 0), [accounts, entries, sel]);
-  const bilanPrev = useMemo(() => (prevEx ? { date: prevEx.to, cls: bilanClasse(accounts, exoBalancesAt(entries, prevEx.to), 0) } : null), [accounts, entries, prevEx]);
+  const bilanCur = useMemo(() => exoBilanAt(accounts, entries, sel.to), [accounts, entries, sel]);
+  const bilanPrev = useMemo(() => (prevEx ? { date: prevEx.to, cls: exoBilanAt(accounts, entries, prevEx.to) } : null), [accounts, entries, prevEx]);
 
   const exportJournal = () => exoDownload("journal-" + (sel.open ? "exercice-en-cours" : "exercice-" + sel.to) + ".csv",
     [["Date", "Libellé", "Compte", "Débit", "Crédit"], ...st.journal.flatMap((e) => (e.lines || []).map((l) => [e.date, e.label, l.account, exoNum(l.debit || 0), exoNum(l.credit || 0)]))]);
