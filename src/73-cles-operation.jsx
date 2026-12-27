@@ -1,9 +1,9 @@
 // ═══ MODULE ═══
 // @module Clés d'opération (plan comptable)
-// @depends planComptableCourant, PLAN_COMPTABLE_PCN
+// @depends planComptableCourant, PLAN_COMPTABLE_PCN, DEFAULT_ACCOUNTS
 // @exports CLES_OPERATION, compteOperation, cleDuCompteActuel, typeDuCompte, estCompteTresorerie, estCompteCaisse, estCompteClient
 //   estCompteCharge, estCompteProduit, estCompteVente
-//   compteNature, MSG_NATURE_SANS_COMPTE, codeAffiche, soldeStock, compteEcriture, compteDef, typeParClasse, setComptesUtilises, radicalCapitalAssocie, radicalDividendes, estCompteCapitalAssocie, estCompteDividendes, soldeReportANouveau, MSG_OUVERTURE_PCN
+//   compteNature, MSG_NATURE_SANS_COMPTE, codeAffiche, soldeStock, compteEcriture, compteDef, typeParClasse, comptesAvecMouvements, setComptesUtilises, radicalCapitalAssocie, radicalDividendes, estCompteCapitalAssocie, estCompteDividendes, soldeReportANouveau, MSG_OUVERTURE_PCN
 
 // Table des clés logiques : chaque opération de l'application est désignée par une clé ; le compte réel
 // dépend du plan de l'entreprise (actuel ou PCN). Source des codes actuels : codes utilisés dans src/.
@@ -296,6 +296,49 @@ const compteDef = (def, variante) => {
   const code = compteEcriture(def.code, variante);
   const c = PLAN_COMPTABLE_PCN.find((x) => x.code === code);
   return c ? { code, name: c.name, type: c.type } : { code, name: def.name, type: def.type };
+};
+// v442 : un compte qui a des mouvements mais manque au plan ne doit jamais disparaître des états (le résultat et le
+// bilan seraient faux sans le dire). On le rajoute POUR LA LECTURE seulement, marqué horsPlan ; rien n'est enregistré.
+const COMPTES_CONNUS_HORS_DEPART = [
+  ["476", "Différences de conversion — Actif", "Actif"], ["477", "Différences de conversion — Passif", "Passif"],
+  ["1688", "Intérêts courus sur emprunts", "Passif"], ["4191", "Clients — Avances et acomptes reçus", "Passif"],
+  ["419", "Clients — Avances et acomptes reçus", "Passif"], ["409", "Fournisseurs débiteurs (avoirs à recevoir)", "Actif"],
+  ["421", "Personnel — Rémunérations dues (notes de frais)", "Passif"], ["425", "Avances et acomptes au personnel", "Actif"],
+  ["431", "Charges sociales et fiscales à payer", "Passif"], ["462", "Créances sur cessions d'immobilisations", "Actif"],
+  ["5124", "Banque — compte en dollars (USD)", "Actif"], ["666", "Pertes de change", "Charge"], ["766", "Gains de change", "Produit"],
+  ["6611", "Intérêts des emprunts et dettes", "Charge"], ["668", "Autres charges financières", "Charge"],
+  ["675", "Valeurs comptables des éléments cédés", "Charge"], ["709", "Rabais, remises et bourses accordés", "Produit"],
+  ["775", "Produits des cessions d'éléments d'actif", "Produit"],
+];
+const comptesAvecMouvements = (accounts, entries, plan) => {
+  const connus = new Set(accounts.map((a) => a.code));
+  const soldes = {};
+  (entries || []).forEach((e) => (e && !e.deleted ? e.lines || [] : []).forEach((l) => {
+    if (l.account && !connus.has(l.account)) soldes[l.account] = (soldes[l.account] || 0) + (Number(l.debit) || 0) - (Number(l.credit) || 0);
+  }));
+  const manquants = Object.keys(soldes);
+  if (!manquants.length) return accounts;
+  const pcn = plan === "pcn";
+  const catalogue = pcn ? PLAN_COMPTABLE_PCN : COMPTES_CONNUS_HORS_DEPART.map(([code, name, type]) => ({ code, name, type })).concat(DEFAULT_ACCOUNTS);
+  const trouver = (code) => catalogue.find((c) => c.code === code);
+  const parent = (code) => {
+    for (let n = code.length - 1; n >= 2; n--) { const c = accounts.find((a) => a.code === code.slice(0, n)) || trouver(code.slice(0, n)); if (c && c.type) return c; }
+    return null;
+  };
+  const parClasse = (code) => {
+    const k = code[0];
+    if (k === "6") return pcn ? "Produit" : "Charge";
+    if (k === "7") return pcn ? "Charge" : "Produit";
+    if (k === "1" && !pcn) return /^1[5-7]/.test(code) ? "Passif" : "Capitaux propres";
+    if (k === "5" && pcn) return /^5[45]/.test(code) ? "Capitaux propres" : "Passif";
+    if (k === "4") return soldes[code] < 0 ? "Passif" : "Actif";
+    return "Actif";
+  };
+  return [...accounts, ...manquants.sort().map((code) => {
+    const c = trouver(code);
+    const p = c ? null : parent(String(code));
+    return { code, name: c ? c.name : (p ? p.name : "Compte") + " (absent du plan)", type: c ? c.type : p ? p.type : parClasse(String(code)), horsPlan: true };
+  })];
 };
 // Sous-comptes par associé : 101.N et 457.N au plan actuel ; au PCN, subdivisions des comptes
 // officiels 5412 (actions ordinaires) et 4811 (dividendes sur actions ordinaires).

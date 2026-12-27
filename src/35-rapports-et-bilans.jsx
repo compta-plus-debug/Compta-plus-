@@ -522,6 +522,11 @@ function RapportsModule({ payslips, employees, suppliers, accounts, balances, in
         <div className="display text-3xl" style={{ color: "#152238" }}>Rapports et analyse</div>
         <p className="text-sm mt-1" style={{ color: "#7A7460" }}>États calculés en continu à partir du journal comptable et des ventes.</p>
         <p className="text-xs mt-2 p-2 rounded" style={{ background: "#F4F1E6", color: "#5B563F" }} data-testid="mention-expert-rapports">{MENTION_EXPERT}</p>
+        {accounts.some((a) => a.horsPlan) && (
+          <p className="text-xs mt-2 p-2 rounded" style={{ background: "#F7E9E3", color: "#A6432F" }} data-testid="comptes-hors-plan">
+            Compte(s) mouvementé(s) absent(s) du plan comptable, repris dans les états : {accounts.filter((a) => a.horsPlan).map((a) => a.code).join(", ")}. Fermez puis rouvrez l'application ; si le message reste, ajoutez-les dans Comptabilité → Plan comptable.
+          </p>
+        )}
       </header>
 
       {/* En-tête visible uniquement à l'impression (bouton "Imprimer" ci-dessous) */}

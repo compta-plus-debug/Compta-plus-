@@ -3,7 +3,7 @@
 // @depends APP_VERSION, AchatModule, deconnexionSecurisee, AdminMfaEnforcer, AdminModule, AgriModule, AnnouncementsBanner
 //   setComptesUtilises
 //   estCompteTresorerie, estCompteCaisse
-//   setPlanComptableCourant, PCN_DISPONIBLE, compteOperation, PLAN_COMPTABLE_PCN, PCN_CODES_AJOUTES_V429
+//   setPlanComptableCourant, PCN_DISPONIBLE, compteOperation, comptesAvecMouvements, PLAN_COMPTABLE_PCN, PCN_CODES_AJOUTES_V429
 //   BZ_ACCOUNTS, Boxes, BtpModule, CRMModule, CURRENT_CURRENCY, CabinetSpace, CaisseBanqueModule
 //   CentreDeGestionModule, ComingSoon, ComptaModule, CreditCard, DEFAULT_ACCOUNTS, DEFAULT_CLIENTS
 //   DEFAULT_PRODUCTS, DEFAULT_SETTINGS, DEFAULT_SUPPLIERS, DEFAULT_USERS, Dashboard, EcolesModule
@@ -1340,6 +1340,14 @@ function App() {
     setProducts((prev) => prev.map((p) => !pcn.has(p.account) || standard.has(p.account) ? p : { ...p, account: compteOperation(p.type === "service" ? "prestations_services" : "ventes_marchandises", p.type === "service" ? undefined : "A_haiti") }));
   }, [loaded, accounts, entries, settings.planComptable]);
 
+  // v443 : le plan actuel contient toujours les comptes de change (5124, 666, 766), pour qu'une écriture en devise
+  // ne dépende plus d'un ajout à la première utilisation. Un compte existant sous l'un de ces codes est conservé.
+  useEffect(() => {
+    if (!loaded || !loadedCategoriesRef.current.accounts || settings.planComptable !== "actuel" || planComptableCourant() !== "actuel") return;
+    const manquants = DEFAULT_ACCOUNTS.filter((d) => ["5124", "666", "766"].includes(d.code) && !accounts.some((a) => a.code === d.code));
+    if (manquants.length) setAccounts((prev) => [...prev, ...manquants.filter((d) => !prev.some((a) => a.code === d.code))]);
+  }, [loaded, accounts, settings.planComptable]);
+
   // Force une nouvelle tentative de sauvegarde immédiate pour toutes les catégories
   // en échec, plutôt que d'attendre la prochaine modification qui la déclencherait
   // normalement — utile en cas de coupure réseau ponctuelle.
@@ -1676,9 +1684,11 @@ function App() {
     return () => { window.removeEventListener("online", go); clearInterval(probe); };
   }, [loaded]);
 
-  const balances = useMemo(() => computeBalances(accounts, entries), [accounts, entries]);
+  // v442 : les états lisent aussi les comptes mouvementés absents du plan (voir 73) ; le plan enregistré n'est pas modifié.
+  const comptesLecture = useMemo(() => comptesAvecMouvements(accounts, entries, settings.planComptable), [accounts, entries, settings.planComptable]);
+  const balances = useMemo(() => computeBalances(comptesLecture, entries), [comptesLecture, entries]);
   setComptesUtilises(entries); // continuité des anciens codes (voir 73)
-  const kpis = useMemo(() => computeKpis(accounts, balances), [accounts, balances]);
+  const kpis = useMemo(() => computeKpis(comptesLecture, balances), [comptesLecture, balances]);
   // Alerte : caisse au solde négatif (une caisse physique ne peut pas l'être : sortie sans fonds ou date erronée).
   // (sans useMemo : le plan comptable est fixé par un effet après le premier rendu, un cache garderait l'ancien plan)
   const caissesNegatives = accounts.filter((a) => estCompteCaisse(a.code) && (balances[a.code] || 0) < -0.004).map((a) => ({ code: a.code, name: a.name, solde: balances[a.code] || 0 }));
@@ -3218,7 +3228,7 @@ function App() {
             payslips={payslips}
             employees={employees}
             suppliers={suppliers}
-            accounts={accounts}
+            accounts={comptesLecture}
             balances={balances}
             invoices={invoices}
             purchases={purchases}

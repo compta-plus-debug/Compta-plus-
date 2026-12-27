@@ -111,6 +111,7 @@ const DEFAULT_ACCOUNTS = [
   { code: "445", name: "Taxe collectée sur ventes (TCA)", type: "Passif" },
   { code: "4456", name: "Taxe déductible sur achats (TCA)", type: "Actif" },
   { code: "512", name: "Banque", type: "Actif" },
+  { code: "5124", name: "Banque — compte en dollars (USD)", type: "Actif" },
   { code: "530", name: "Caisse", type: "Actif" },
   { code: "5112", name: "Chèques à encaisser", type: "Actif" },
   { code: "370", name: "Stock de marchandises", type: "Actif" },
@@ -154,9 +155,11 @@ const DEFAULT_ACCOUNTS = [
   { code: "645", name: "Charges sociales", type: "Charge" },
   { code: "658", name: "Pertes sur stocks (péremption, casse)", type: "Charge" },
   { code: "6238", name: "Dons, libéralités", type: "Charge" },
+  { code: "666", name: "Pertes de change", type: "Charge" },
   { code: "706", name: "Prestations de services", type: "Produit" },
   { code: "707", name: "Ventes de marchandises", type: "Produit" },
   { code: "708", name: "Produits accessoires", type: "Produit" },
+  { code: "766", name: "Gains de change", type: "Produit" },
 ];
 
 // Catégories d'immobilisations proposées à la création — chacune porte son propre
