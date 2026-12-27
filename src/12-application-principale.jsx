@@ -1329,6 +1329,17 @@ function App() {
     setAccounts((prev) => [...prev, ...ajouts.filter((n) => !prev.some((a) => a.code === n.code))]);
   }, [loaded, accounts, settings.planComptable]);
 
+  // v441 : plan actuel sans aucune écriture, mais des comptes du PCN sont revenus (autre fenêtre ou appareil resté
+  // ouvert au PCN, qui les a réenregistrés après le retour) : on remet le plan actuel. Comptes ajoutés à la main conservés.
+  useEffect(() => {
+    if (!loaded || !loadedCategoriesRef.current.accounts || !loadedCategoriesRef.current.entries || settings.planComptable !== "actuel" || planComptableCourant() !== "actuel") return;
+    if ((entries || []).some((e) => e && !e.deleted) || !accounts.some((a) => a.code === "1111" && a.name === "Banque Siège Social")) return;
+    const pcn = new Set(PLAN_COMPTABLE_PCN.map((c) => c.code));
+    const standard = new Set(DEFAULT_ACCOUNTS.map((c) => c.code));
+    setAccounts((prev) => [...DEFAULT_ACCOUNTS, ...prev.filter((a) => !pcn.has(a.code) && !standard.has(a.code))]);
+    setProducts((prev) => prev.map((p) => !pcn.has(p.account) || standard.has(p.account) ? p : { ...p, account: compteOperation(p.type === "service" ? "prestations_services" : "ventes_marchandises", p.type === "service" ? undefined : "A_haiti") }));
+  }, [loaded, accounts, entries, settings.planComptable]);
+
   // Force une nouvelle tentative de sauvegarde immédiate pour toutes les catégories
   // en échec, plutôt que d'attendre la prochaine modification qui la déclencherait
   // normalement — utile en cas de coupure réseau ponctuelle.
