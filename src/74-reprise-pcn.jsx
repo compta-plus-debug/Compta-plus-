@@ -71,6 +71,9 @@ function ReprisePcnPanel({ settings, accounts, entries, invoices, purchases, cli
   const dateCloture = settings.lastClosingDate || "";
   const [choisi, setChoisi] = useState({});
   const [fichier, setFichier] = useState(null);
+  const [erreur, setErreur] = useState("");
+  const [coller, setColler] = useState(false);
+  const [texteColle, setTexteColle] = useState("");
   const card = { border: "1px solid #E4DFD1" };
   if (!isPrimaryAdmin) return null;
 
@@ -143,20 +146,28 @@ function ReprisePcnPanel({ settings, accounts, entries, invoices, purchases, cli
   }
 
   if (actives.length) return null;
+  // v445 : tout échec (lecture, contrôle) reste affiché sous le bouton ; le contenu peut aussi être collé.
+  const refuser = (motif) => { setFichier(null); setErreur(motif); showToast(motif); };
+  const analyser = (texte) => {
+    let f = null;
+    try { f = JSON.parse(String(texte || "").replace(/^\uFEFF/, "").trim()); }
+    catch (e) { refuser("Le contenu n'a pas pu être lu : ce n'est pas un fichier de reprise complet."); return; }
+    const motif = repriseValider(f);
+    if (motif) { refuser(motif); return; }
+    setErreur(""); setFichier(f);
+  };
   const lire = (ev) => {
-    const file = ev.target.files && ev.target.files[0];
-    ev.target.value = "";
-    if (!file) return;
-    if (file.size > 2000000) { showToast("Fichier trop volumineux pour une reprise."); return; }
-    const r = new FileReader();
-    r.onload = () => {
-      let f = null;
-      try { f = JSON.parse(String(r.result)); } catch (e) {}
-      const motif = repriseValider(f);
-      if (motif) { showToast(motif); setFichier(null); return; }
-      setFichier(f);
-    };
-    r.readAsText(file);
+    const input = ev.target, file = input.files && input.files[0];
+    if (!file) { refuser("Aucun fichier n'a été reçu du téléphone. Utilisez « Coller le contenu du fichier »."); return; }
+    if (file.size > 2000000) { input.value = ""; refuser("Fichier trop volumineux pour une reprise."); return; }
+    setFichier(null); setErreur("Lecture du fichier « " + file.name + " »…");
+    const echec = () => { input.value = ""; refuser("Le téléphone n'a pas permis de lire « " + file.name + " ». Utilisez « Coller le contenu du fichier »."); };
+    try {
+      const r = new FileReader();
+      r.onload = () => { input.value = ""; analyser(r.result); };
+      r.onerror = echec; r.onabort = echec;
+      r.readAsText(file);
+    } catch (e) { echec(); }
   };
   const importer = () => {
     const f = fichier, date = repLendemain(f.dateCloture);
@@ -180,7 +191,7 @@ function ReprisePcnPanel({ settings, accounts, entries, invoices, purchases, cli
     if (fo.length) setSuppliers(ajout(fo, suppliers, { contact: "" }));
     logAudit("Administration", "Reprise des soldes au PCN", "Depuis « " + (f.societe || "?") + " » au " + f.dateCloture + " — " + lines.length + " compte(s)");
     showToast("Soldes repris : écriture d'ouverture au " + date + ".");
-    setFichier(null);
+    setFichier(null); setTexteColle(""); setColler(false);
   };
   const actif = fichier ? fichier.lignes.filter((l) => l.solde > 0).reduce((s, l) => s + l.solde, 0) : 0;
   return (
@@ -188,6 +199,16 @@ function ReprisePcnPanel({ settings, accounts, entries, invoices, purchases, cli
       <div className="text-sm font-medium mb-1" style={{ color: "#152238" }}>Reprendre les soldes d'une autre entreprise</div>
       <p className="text-xs mb-3" style={{ color: "#8A8370" }}>Importez le fichier de reprise préparé dans votre ancienne entreprise. Possible seulement tant qu'aucune écriture n'est enregistrée.</p>
       <input type="file" accept=".json,application/json" onChange={lire} data-testid="reprise-fichier" className="text-xs" />
+      {erreur && <div className="text-xs p-2 rounded mt-2" data-testid="reprise-erreur" role="alert" style={{ background: "#FBEAE5", color: "#A6432F" }}>{erreur}</div>}
+      <div className="mt-3">
+        <button type="button" onClick={() => setColler(!coller)} data-testid="reprise-coller-ouvrir" className="text-xs underline" style={{ color: "#152238" }}>Coller le contenu du fichier</button>
+        {coller && (
+          <div className="mt-2">
+            <textarea value={texteColle} onChange={(e) => setTexteColle(e.target.value)} rows={6} data-testid="reprise-texte" placeholder="Ouvrez le fichier de reprise, sélectionnez tout, copiez, puis collez ici." className="border rounded px-2 py-1 text-xs w-full" style={{ borderColor: "#DDD6C4" }} />
+            <button type="button" onClick={() => analyser(texteColle)} data-testid="reprise-texte-lire" className="mt-2 text-xs px-3 py-1.5 rounded" style={{ border: "1px solid #152238", color: "#152238" }}>Vérifier le contenu</button>
+          </div>
+        )}
+      </div>
       {fichier && (
         <div className="mt-3" data-testid="reprise-apercu">
           <div className="text-xs mb-2" style={{ color: "#152238" }}>De « <b>{fichier.societe}</b> », soldes au <b>{fichier.dateCloture}</b> : {fichier.lignes.length} compte(s), total des débits {fmt(actif)}, {(fichier.clients || []).length} créance(s), {(fichier.fournisseurs || []).length} dette(s).</div>
